@@ -95,7 +95,12 @@ const FILTERS = { all: () => true,
                   neverOk: r => r.s.neverOk,              // ○・◎になったことが一度も無い
                   stale: r => !r.s.lastAt || QB.diffDays(today(), QB.dayKey(r.s.lastAt)) >= STALE_DAYS }; // 2週間以上解いていない
 // 国試の回（114A91 → 114）。QBオリジナルなど回の無い問題は ""
-const examNo = it => { const v = Number(it.examVersion || (String(it.label || "").match(/^改?(\d{2,3})[A-Z追]/) || [])[1]); return v >= 80 && v <= 130 ? String(v) : ""; };
+// 回の番号。追試は QB の exam_version が「1031」（103＋追試の1）、問題番号が「103追A17」の形なので「103追」にする
+const examNo = it => { const ev = String(it.examVersion || ""), m = String(it.label || "").match(/^改?(\d{2,3})(追)?[A-Z]/) || [];
+  const v = Number(/^\d{4}$/.test(ev) ? ev.slice(0, 3) : ev || m[1]), tsui = /^\d{3}1$/.test(ev) || (!ev && m[2]);
+  return v >= 80 && v <= 130 ? String(v) + (tsui ? "追" : "") : ""; };
+// 回の並び（新しい回から。同じ回は本試験→追試）
+const examOrd = k => parseInt(k, 10) * 2 - (k.endsWith("追") ? 1 : 0) || 0;
 // タブごとの問題（今日の復習・総復習・今日間違えた・克服済みは拡張機能のルールと同じ分け方）
 const pickTab = (t, all, day) =>
   // 総復習＝今朝の時点で出す日が来ていた問題。今日もう解いた問題（×・△でも）は「済み」で、今日はもう出さない（問題演習なので1日1回。
@@ -233,8 +238,8 @@ function grouped(pages) {
   const keyOf = grpKeyOf;
   for (const p of pages) { const k = keyOf(p); if (!g.has(k)) g.set(k, []); g.get(k).push(p); }
   const keys = byDate ? [...g.keys()].sort().reverse()
-    : [...QB_SUBJECT_ORDER.filter(k => g.has(k)), ...[...g.keys()].filter(k => k.startsWith("回")).sort((a, b) => b.slice(1) - a.slice(1)), ...(g.has("") ? [""] : [])];
-  const label = k => byDate ? k : k.startsWith("回") ? (byExam ? "" : "年度別 ") + "第" + k.slice(1) + "回" : QB.subjectLabel(k);
+    : [...QB_SUBJECT_ORDER.filter(k => g.has(k)), ...[...g.keys()].filter(k => k.startsWith("回")).sort((a, b) => examOrd(b.slice(1)) - examOrd(a.slice(1))), ...(g.has("") ? [""] : [])];
+  const label = k => byDate ? k : k.startsWith("回") ? (byExam ? "" : "年度別 ") + (k.endsWith("追") ? "第" + k.slice(1, -1) + "回（追試）" : "第" + k.slice(1) + "回") : QB.subjectLabel(k);
   const one = keys.length === 1;
   return keys.map(k => { const gk = tab + ":" + k, n = g.get(k).reduce((s, p) => s + p.picked.length, 0);
     // 見出しの「この中を解く」：その見出しの問題だけで臨時の演習（総復習のタブでは総復習として数える）
