@@ -39,6 +39,8 @@ async function kvSet(entries) {
 // local：{attempts: [{qid, key, at, judge, src, chosen, result}], ops: [{key, qid, op, tags, at}], exported: [key], sentSig}（この端末の分）
 // others：{<ファイル名>: {sha, attempts, ops}}（ほかの端末の分。records/ から受け取る）
 let data = { items: {}, examItems: {} }, images = {}, local = { attempts: [], ops: [], exported: [] }, others = {}, ready = false;
+// coach：PCの tools/coach.py が作る「今日のメニュー」（苦手単元・重点・ランキング）。同期で coach.json を受け取る
+let coach = null;
 const dev = () => String(gh.device || "app").split("-")[0];
 
 function allItems() {
@@ -66,7 +68,7 @@ function allItems() {
 }
 
 // ---- 一覧 ----
-const TABS = ["due", "today", "subject", "exam", "date", "tag", "leech", "cleared"];
+const TABS = ["coach", "due", "today", "subject", "exam", "date", "tag", "leech", "cleared"];
 let tab = lsGet("qb_tab", "due");
 if (!TABS.includes(tab)) tab = "due";
 let curTag = lsGet("qb_tag", "");
@@ -117,7 +119,7 @@ const pickTab = (t, all, day) =>
   // 今日間違えた：今日×・△にした問題。総復習でも、QBでも、臨時の演習（科目別などから解いた分）でも入れる（2026-11-12〜）。
   // 復習の予定（はしご・間違い回数・苦手）に効くのは今までどおり、臨時の演習ではない記録だけ（QB.derive は変えていない）
   : all.filter(r => !r.d.cleared && r.tw);
-const tabName = t => ({ due: "総復習", today: "今日間違えた", subject: "科目別", exam: "年度別", date: "日付別", tag: "タグ「" + curTag + "」", leech: "苦手", cleared: "克服済み" }[t] || "");
+const tabName = t => ({ coach: "メニュー", due: "総復習", today: "今日間違えた", subject: "科目別", exam: "年度別", date: "日付別", tag: "タグ「" + curTag + "」", leech: "苦手", cleared: "克服済み" }[t] || "");
 
 const subNo = it => Number((String(it.label || "").match(/(\d+)$/) || [])[1] || 0);
 // 今日の復習が済んだか：今日×・△になった問題を、そのあとアプリで解き直した（臨時の演習の記録がある）。
@@ -312,16 +314,80 @@ function render() {
     b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
     const sm = b.querySelector("small");
     if (b.dataset.tab === "tag") { sm.textContent = `${new Set(all.flatMap(r => r.it.tags || [])).size}種類`; return; }
+    if (b.dataset.tab === "coach") { sm.innerHTML = coach ? `あと${daysLeft()}日<br>重点${(coach.focus || []).length}` : "PCで作成"; return; }
     const got = pickTab(b.dataset.tab, all, ldToday);
     if (b.dataset.tab === "due") { const d = got.filter(r => r.d.doneToday).length; sm.innerHTML = `残り${got.length - d}問<br>済み${d}`; return; }
     const un = got.filter(r => r.d.unreviewed).length;
     const unText = b.dataset.tab === "cleared" ? "" : `未演習${un}`;
     if (b.closest("#tabs")) sm.innerHTML = `${got.length}問<br>${unText}`; else sm.textContent = `${got.length}問` + (unText ? `（${unText}）` : "");
   });
+  $("listView").classList.toggle("coachMode", tab === "coach");
+  if (tab === "coach") { $("list").innerHTML = coachView(all); $("openToggle").hidden = true; return; }
   const pages = pagesOf(picked, byKey);
   setTimeout(openToggleLabel);
   $("list").innerHTML = pages.length ? grouped(pages)
     : `<div class="empty"><b>${all.length ? (base.length && judgeSel !== "all" ? `この表示に${judgeSel === "x" ? "×" : "△"}の問題はありません（上の「×・△」で全部に戻せます）` : tab === "due" ? "今日の総復習はありません（終わりました）" : tab === "tag" ? "タグの付いた問題はありません" : tab === "leech" ? `苦手の問題はありません（×・△が${QB.LEECH}日になると入ります）` : "この表示に該当する問題はありません") : ready ? "問題がまだありません" : "読み込み中…"}</b>${all.length || !ready ? "" : "「同期の設定」で合鍵を保存してから「同期」を押してください。"}</div>`;
+}
+
+// ---- メニュー（監督役）----
+// PCの tools/coach.py が、×・△の問題をレビューブック（RB）の単元（科目＞大項目＞中項目）に分け、苦手度と過去10年の出題数から
+// 今日の重点単元を選ぶ（coach.json）。ここでは、その単元の間違えた問題を解き直すボタンと、解説の「基本事項」をまとめて出す。
+const daysLeft = () => coach ? QB.diffDays(coach.examDate, today()) : 0;
+const basicsOf = exp => { const m = String(exp || "").match(/基本事項(?:など)?\s*\n(?:基本事項\s*\n)?([\s\S]*)/); return m ? m[1].trim() : ""; };
+function coachUnit(U, i, byId) {
+  const rows = (U.ids || []).map(id => byId.get(id)).filter(Boolean);
+  const open = rows.filter(r => !r.d.cleared).length;
+  const done = rows.filter(r => r.s.lastAt && QB.dayKey(r.s.lastAt) === today()).length;
+  const seen = new Set(), bas = [];
+  for (const r of rows) { const b = basicsOf(r.it.explanation), k = b.slice(0, 60); if (b && !seen.has(k)) { seen.add(k); bas.push([r.it.label, b]); } }
+  const why = [`ノートに${U.n}問（×${U.x} △${U.tri}）`, U.recent ? `この7日で${U.recent}回間違い` : "", U.leech ? `苦手${U.leech}問` : "",
+    `過去10年で${U.freq}問出題`, U.stars ? "★".repeat(U.stars) : ""].filter(Boolean).join("・");
+  return `<div class="cz-unit"><div class="path">${i ? i + ". " : ""}${esc(U.subject)} ＞ ${esc(U.big)}</div><div class="name">${esc(U.mid)}</div>
+    <div class="why">${esc(why)}</div>
+    <div class="rb">① RBを読む：<b>${esc((U.rbPages || []).join("、"))}</b>${U.rbRange ? `（単元の範囲 ${esc(U.rbRange)}）` : ""}</div>
+    <div class="rb">② この単元の間違えた問題を解き直す${done ? `（今日${done}問 解いた）` : ""}</div>
+    <button class="go" data-coach="${esc(U.key)}"${rows.length ? "" : " disabled"}>この単元を解く（${open || rows.length}問）</button>
+    <div class="rb">③ QBの科目別「${esc(U.subject)}」で、この単元の問題を解く</div>
+    ${bas.length ? `<details><summary>この単元の「基本事項」（QBの解説から${bas.length}件）</summary>${bas.map(([l, b]) => `<div class="bas"><small>${esc(l)}</small>\n${esc(b)}</div>`).join("")}</details>` : ""}</div>`;
+}
+function coachView(all) {
+  if (!coach) return `<div class="empty"><b>メニューはまだありません</b>PCのClaudeに「今日何やる？」と頼むと作られます。そのあと「同期する」を押してください。</div>`;
+  const byId = new Map(all.map(r => [r.it.id, r]));
+  const due = all.filter(r => r.d.inToday), dueLeft = due.filter(r => !r.d.doneToday).length;
+  const old = QB.diffDays(today(), QB.dayKey(coach.builtAt));
+  const top = Math.max(1, ...(coach.ranking || []).map(U => U.score)), stop = Math.max(1, ...(coach.subjects || []).map(x => x.score));
+  return `<div class="cz-head"><div><span class="left">あと${daysLeft()}日</span>　国試 ${esc(coach.examDate)}（仮の日付）</div>
+    <div>今の時期：<span class="ph">${esc(coach.phase.name)}</span>　${esc(coach.phase.msg)}</div>
+    <div class="note">${new Date(coach.builtAt).toLocaleString("ja-JP")} にPCで作成${old > 0 ? `（${old}日前。PCのClaudeに「今日何やる？」で新しくなります）` : ""}</div></div>
+    <h3 class="cz-h">1. 総復習</h3>
+    <div class="cz-unit"><div>${dueLeft ? `今日の総復習 <b>残り${dueLeft}問</b>（済み${due.length - dueLeft}）` : "今日の総復習は終わりました"}</div>
+    ${dueLeft ? '<button class="go" data-goto="due">総復習のタブへ</button>' : ""}</div>
+    <h3 class="cz-h">2. 今日の重点単元</h3>
+    ${(coach.focus || []).map((U, i) => coachUnit(U, i + 1, byId)).join("")}
+    ${(coach.untouched || []).length ? `<h3 class="cz-h">3. よく出るのにノートに記録の無い単元</h3><div class="cz-unit"><div class="why">解いたことがあるか確認。不安ならRBを読んでQBの科目別で解く</div>
+      ${coach.untouched.map(U => `<div>・${esc(U.subject)} ＞ <b>${esc(U.mid)}</b>（10年で${U.freq}問・RB ${esc(U.rbRange)}）</div>`).join("")}</div>` : ""}
+    <h3 class="cz-h">苦手ランキング</h3>
+    <div class="cz-unit"><div class="cz-rank">${(coach.ranking || []).map((U, i) => `<span class="n">${i + 1}</span>
+      <div><div>${esc(U.mid)} <small class="note">${esc(U.subject)}・${U.n}問・10年で${U.freq}問</small></div><div class="cz-bar" style="width:${Math.round(U.score / top * 100)}%"></div></div>
+      <button data-coach="${esc(U.key)}">解く</button>`).join("")}</div></div>
+    <h3 class="cz-h">科目ごとの苦手度</h3>
+    <div class="cz-unit"><div class="cz-subj">${(coach.subjects || []).map(x => `<span>${esc(x.subject)}</span><div class="cz-bar" style="width:${Math.round(x.score / stop * 100)}%"></div><span class="n">${x.n}問</span>`).join("")}</div></div>
+    <p class="note">RBのページ画像つきの「苦手まとめ」は、PCのClaudeに「（単元名）のまとめを作って」と頼むと作られます。</p>`;
+}
+// メニューの単元の問題を解く（臨時の演習。復習の予定には反映しない）。克服していない問題だけ。全部克服なら全部
+function startUnit(key) {
+  const U = [...(coach.focus || []), ...(coach.ranking || [])].find(u => u.key === key);
+  if (!U) return;
+  const { all, byKey } = view(), ids = new Set(U.ids || []);
+  let rows = all.filter(r => ids.has(r.it.id) && !r.d.cleared);
+  if (!rows.length) rows = all.filter(r => ids.has(r.it.id));
+  const pages = pagesOf(rows, byKey);
+  if (!pages.length) { toast("この単元の問題が、この端末にまだありません（「同期する」を押してください）"); return; }
+  if (ses && !confirm(`途中の演習（${ses.name} ${qPosText(ses, ses.pos)}）があります。やめて新しく始めますか？`)) return;
+  const cnt = Object.fromEntries(pages.map(p => [p.key, p.picked.length || 1]));
+  ses = { id: Date.now().toString(36), day: today(), name: "メニュー：" + U.mid, tab: "coach", free: true, done: [], keys: pages.map(p => p.key), cnt, pos: 0, st: {}, shown: {}, open: true };
+  saveSes();
+  openSession();
 }
 
 // ---- 1問ずつ解く ----
@@ -769,6 +835,9 @@ async function receiveAll() {
     const obj = await r.json();
     if (obj.exportedAt !== data.exportedAt) got = (await importData(obj)).n;
   }
+  // 今日のメニュー（PCの tools/coach.py push が置く。無ければ前のまま）
+  const cr = await ghApi("coach.json", { raw: true });
+  if (cr) { const c = await cr.json(); if (!coach || c.builtAt !== coach.builtAt) { coach = c; await kvSet({ coach }); } }
   // ほかの端末の記録（PCがまだまとめていない分も、すぐ見えるように）
   const list = await ghApi("records");
   if (Array.isArray(list)) {
@@ -935,6 +1004,12 @@ $("list").addEventListener("click", e => {
 const grpEls = () => [...document.querySelectorAll("#list details.grp")];
 function openToggleLabel() { const g = grpEls(); $("openToggle").hidden = g.length < 2; $("openToggle").textContent = g.some(x => !x.open) ? "すべて開く" : "すべて閉じる"; }
 $("openToggle").onclick = () => { const g = grpEls(), open = g.some(x => !x.open); g.forEach(x => { x.open = open; }); setTimeout(openToggleLabel); };
+// メニューのボタン（単元を解く・総復習のタブへ）
+$("list").addEventListener("click", e => {
+  const b = e.target.closest("[data-coach],[data-goto]");
+  if (!b) return;
+  if (b.dataset.goto) setTab(b.dataset.goto); else startUnit(b.dataset.coach);
+});
 $("judgeSeg").onclick = e => { const b = e.target.closest("[data-j]"); if (!b) return; judgeSel = b.dataset.j; lsSet("qb_judge", judgeSel); render(); };
 // いま表示している一覧を1問ずつ（解き直して○でも、今日の復習の記録は今日のいちばん悪い評価のまま）
 $("start").onclick = () => startSession();
@@ -966,6 +1041,7 @@ document.addEventListener("visibilitychange", () => {
     if (im) images = im;
     if (lc) local = { attempts: lc.attempts || [], ops: lc.ops || [], exported: lc.exported || [], sentSig: lc.sentSig, dirty: lc.dirty };
     if (ot) others = ot;
+    coach = (await kvGet("coach")) || null;
     gh = (await kvGet("gh")) || {};
     if (!gh.device) { // 端末ごとの名前（記録のファイル名になる）
       const ua = navigator.userAgent;
