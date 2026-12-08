@@ -202,6 +202,32 @@ const tagChips = tags => tags.map(t => `<span class="chip">#${esc(t)}</span>`).j
 // 苦手キーワード（答え合わせのあとに登録。連問は全部の小問に付く）
 const kwOfPage = p => [...new Set(p.members.flatMap(m => m.it.kw || []))];
 const kwChips = kws => kws.map(k => `<span class="chip kw">🔑${esc(k)}</span>`).join("");
+// レビューブック（RB）のページ（2026-12-08〜）：PCの tools/coach.py が問題文・解説から推定したページ（coach.json の rbmap）と、
+// 苦手キーワードのページ（coach.json の keywords）。どの端末でも番号を出し、PCのEdge（拡張機能あり）では押すと
+// RB自動表示（Ankiと同じ専用ウィンドウ。tools/rb_live.py）にそのページを出す。RBの画像はアプリに置かない（Webに出さない）
+function rbRefs(it) {
+  const est = ((coach && coach.rbmap) || {})[it.id] || [];
+  const kwm = new Map(((coach && coach.keywords) || []).map(k => [k.w, k.rb]));
+  const kw = (it.kw || []).map(k => [k, kwm.get(k) || ""]).filter(x => x[1]);
+  return { est, kw };
+}
+function rbLine(it) {
+  const { est, kw } = rbRefs(it);
+  if (!est.length && !kw.length) return "";
+  const b = (ref, extra) => ext ? `<button class="rbref" data-rb="${esc(ref)}" data-q="${esc(it.id)}"${extra || ""} title="PCのRB自動表示でこのページを開く">📖 ${esc(ref)}</button>` : `<b>${esc(ref)}</b>`;
+  return `<div class="rbline"><span class="lbl">レビューブック</span>${kw.map(([k, r]) => `🔑${esc(k)} ${b(r, ' data-kw="1"')}`).join(" ")}
+    ${est.length ? `<span class="note">推定</span> ${est.map(r => b(r)).join(" ")}` : ""}${ext ? "" : '<span class="note">（PCでは押すとページが開きます）</span>'}</div>`;
+}
+async function rbShow(it, ref) {
+  const { est, kw } = rbRefs(it);
+  const refs = [ref, ...kw.map(x => x[1]), ...est].filter((r, i, a) => r && a.indexOf(r) === i);
+  const ans = answersOf(it), ansText = (it.choices || []).filter(c => ans.includes(c.n)).map(c => c.n + " " + c.text).join("／");
+  const q = new URLSearchParams({ ref: refs.join(","), label: it.label || "", q: String(it.text || "").slice(0, 400),
+    a: "正解：" + (ansText || it.answer || "") + ((it.kw || []).length ? "　🔑" + it.kw.join("・") : ""), guessed: est.includes(ref) && !kw.some(x => x[1] === ref) ? "1" : "0" });
+  const r = await extRequest("rbShow", { url: "http://127.0.0.1:8775/api/show?" + q }, 15000);
+  toast(r.ok ? (r.opened ? `RB自動表示を開いて ${ref} を出します` : `RB自動表示に ${ref} を出しました`)
+    : "RB自動表示が動いていません。デスクトップの「RB自動表示」を押してから、もう一度押してください", r.ok ? 2500 : 7000);
+}
 // 赤い印：苦手キーワードの付いた問題は「🔑要注意」（メニューの単元・キーワードの演習では先に出す）
 const kwRed = p => kwOfPage(p).length ? '<span class="pill kwred" title="苦手キーワードの付いた問題">🔑要注意</span>' : "";
 // 連問の小問の文。以前の記録（114A91）は小問の文の代わりに前文が入っているので、その旨を出す（PCの取り込みで読み直すと直る）
@@ -222,7 +248,7 @@ function card(p) {
     const body = subBody(it, series);
     return `<div class="${series ? "subq" : ""}">${series ? `<div class="top"><span class="qid">${esc(it.label)}</span>${statusPills(m)}</div>` : ""}
       <div class="q">${esc(body)}</div>${imgTags(pim.sub[i])}
-      <details><summary>選択肢・正解・解説</summary>${ch}<div class="exp">${esc(it.explanation)}</div>${!series || i === p.members.length - 1 ? imgTags(pim.exp) : ""}</details>
+      <details><summary>選択肢・正解・解説</summary>${ch}<div class="exp">${esc(it.explanation)}</div>${!series || i === p.members.length - 1 ? imgTags(pim.exp) : ""}${rbLine(it)}</details>
       ${h ? `<div class="hist">${h}</div>` : ""}</div>`;
   }).join("");
   const lead = p.lead;
@@ -555,7 +581,7 @@ function showReview(top) {
     return `<div class="${series ? "subq" : ""}${solve ? "" : " done"}">
       ${series ? `<div class="top"><span class="qid">${esc(it.label)}</span>${leechPill(d)}${solve ? `<span class="pill miss">✖ ${d.miss}回間違い・解く</span>` : '<span class="pill ok">○ QBで正解（答えは選択済み）</span>'}${ans.length > 1 && solve ? `<span>（${ans.length}つ選ぶ）</span>` : ""}</div>` : ""}
       <div class="q">${esc(body)}</div>${imgTags(pim.sub[i])}<div class="choices">${ch}</div>
-      ${shown ? `${series ? "" : `<div class="exp">正解：${esc(it.answer)}\n\n${esc(it.explanation)}</div>${imgTags(pim.exp)}`}
+      ${shown ? `${series ? "" : `<div class="exp">正解：${esc(it.answer)}\n\n${esc(it.explanation)}</div>${imgTags(pim.exp)}${rbLine(it)}`}
         ${solve ? `<div class="judge">自己判定：${judgeBtns(it.id, st.judge)}<span class="note">${st.judge ? "この判定で記録しました" : "判定を選ぶと記録します"}</span></div>` : ""}` : ""}</div>`;
   }).join("");
   const tags = tagsOfPage(p);
@@ -583,7 +609,7 @@ function showReview(top) {
       <input id="tagIn" list="tagList" placeholder="タグを追加" enterkeyhint="done" autocomplete="off"><button id="tagAdd">追加</button>
       <datalist id="tagList">${known.map(t => `<option value="${esc(t)}">`).join("")}</datalist>
       ${known.slice(0, 8).map(t => `<button class="chip pick" data-addtag="${esc(t)}">+#${esc(t)}</button>`).join("")}</div>
-    ${series ? `<div class="q">${esc(pre)}</div>` : ""}${imgTags(pim.pre)}${subs}${series && shown ? seriesExp(p) : ""}${kwBox}</article>
+    ${series ? `<div class="q">${esc(pre)}</div>` : ""}${imgTags(pim.pre)}${subs}${series && shown ? seriesExp(p) + p.members.map(m => rbLine(m.it)).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join("") : ""}${kwBox}</article>
     <div class="nav"><button id="rvPrev"${ses.pos ? "" : " disabled"}>← 前の問題</button>
       ${shown ? `<button class="go" id="rvNext">${last ? "終わる" : "次の問題 →"}</button>` : `<button class="go" id="rvShow">答え合わせ</button>`}
       ${shown || last ? "" : '<button id="rvSkip">次の問題 →</button>'}</div>
@@ -628,6 +654,8 @@ $("reviewView").addEventListener("click", e => {
   const ad = t.closest("[data-addtag]");
   if (ad) { setTags(p, [...tagsOfPage(p), ad.dataset.addtag]); return; }
   if (t.closest("#tagAdd")) { addTagFromInput(p); return; }
+  const rbb = t.closest("[data-rb]");
+  if (rbb) { const m = p.members.find(x => x.it.id === rbb.dataset.q); if (m) rbShow(m.it, rbb.dataset.rb); return; }
   const unk = t.closest("[data-unkw]");
   if (unk) { setKw(p, kwOfPage(p).filter(x => x !== unk.dataset.unkw)); return; }
   if (t.closest("#kwAdd")) { addKwFromInput(p); return; }
@@ -971,10 +999,10 @@ $("syncBtn").onclick = syncAll;
 const extPost = m => window.postMessage({ qbApp: true, ...m }, location.origin);
 let ext = false, extBusy = ""; // 拡張機能があるか／押して結果を待っている操作
 const extWait = {};
-const extRequest = what => new Promise(ok => {
+const extRequest = (what, extra = {}, ms = 10 * 60 * 1000) => new Promise(ok => {
   extWait[what] = ok;
-  setTimeout(() => { if (extWait[what] === ok) { delete extWait[what]; ok({ ok: false, error: "拡張機能から返事がありません" }); } }, 10 * 60 * 1000);
-  extPost({ type: what });
+  setTimeout(() => { if (extWait[what] === ok) { delete extWait[what]; ok({ ok: false, error: "拡張機能から返事がありません" }); } }, ms);
+  extPost({ type: what, ...extra });
 });
 const hm = t => new Date(t).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 function onExtStatus(c, g, pending) {
@@ -1047,6 +1075,8 @@ $("list").addEventListener("toggle", e => {
   openToggleLabel();
 }, true);
 $("list").addEventListener("click", e => {
+  const rbb = e.target.closest("[data-rb]");
+  if (rbb) { const it = allItems().find(x => x.id === rbb.dataset.q); if (it) rbShow(it, rbb.dataset.rb); return; }
   const b = e.target.closest("[data-act]");
   if (!b) return;
   const key = b.closest(".item").dataset.key, members = view().byKey.get(key) || [];
