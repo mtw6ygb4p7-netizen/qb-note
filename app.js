@@ -410,10 +410,10 @@ function coachView(all) {
     ${coachKw(all)}
     <h3 class="cz-h">苦手ランキング</h3>
     <div class="cz-unit"><div class="cz-rank">${(coach.ranking || []).map((U, i) => `<span class="n">${i + 1}</span>
-      <div><div>${esc(U.mid)} <small class="note">${esc(U.subject)}・${U.n}問・10年で${U.freq}問</small></div><div class="cz-bar" style="width:${Math.round(U.score / top * 100)}%"></div></div>
-      ${(n => n ? `<button data-coach="${esc(U.key)}">解く（${n}）</button>` : '<span class="note">今日済み</span>')(leftOf(U))}`).join("")}</div></div>
+      <div><div>${esc(U.mid)}${chgMark(i + 1, U.prev, !!coach.changes)} <small class="note">${esc(U.subject)}・${U.n}問・10年で${U.freq}問</small></div><div class="cz-bar" style="width:${Math.round(U.score / top * 100)}%"></div></div>
+      ${(n => n ? `<button data-coach="${esc(U.key)}">解く（${n}）</button>` : '<span class="note">今日済み</span>')(leftOf(U))}`).join("")}</div>${rankChanges(coach.changes)}</div>
     <h3 class="cz-h">科目ごとの苦手度</h3>
-    <div class="cz-unit"><div class="cz-subj">${(coach.subjects || []).map(x => `<span>${esc(x.subject)}</span><div class="cz-bar" style="width:${Math.round(x.score / stop * 100)}%"></div><span class="n">${x.n}問</span>`).join("")}</div></div>
+    <div class="cz-unit"><div class="cz-subj">${(coach.subjects || []).map((x, i) => `<span>${esc(x.subject)}${chgMark(i + 1, x.prev, !!coach.changes)}</span><div class="cz-bar" style="width:${Math.round(x.score / stop * 100)}%"></div><span class="n">${x.n}問</span><span>${coach.changes ? dMark(x.dScore) : ""}</span>`).join("")}</div>${subjChanges(coach.changes)}</div>
     <p class="note">RBのページ画像つきの「苦手まとめ」は、PCのClaudeに「（単元名）のまとめを作って」と頼むと作られます。</p>`;
 }
 // 苦手キーワードの一覧：端末の記録から数える（登録した直後から出る）。RBのページはPCが調べた分（coach.json の keywords）
@@ -447,6 +447,25 @@ function startKw(k) {
     cnt: Object.fromEntries(pages.map(p => [p.key, p.picked.length || 1])), pos: 0, st: {}, shown: {}, open: true };
   saveSes();
   openSession();
+}
+// 前回からの変化（PCが作るときに、前の日までで最後に作ったランキングと比べる）。↑＝苦手が強まった／↓＝弱まった
+const chgMark = (now, prev, isNew) => prev == null ? (isNew ? '<span class="chg new">新</span>' : "")
+  : prev > now ? `<span class="chg up" title="前回${prev}位">↑${prev - now}</span>` : prev < now ? `<span class="chg down" title="前回${prev}位">↓${now - prev}</span>` : "";
+const dMark = d => d == null ? "" : d >= 0.1 ? `<span class="chg up">+${d}</span>` : d <= -0.1 ? `<span class="chg down">${d}</span>` : '<span class="chg">±0</span>';
+function rankChanges(ch) {
+  if (!ch) return `<div class="cz-chg note">前回の記録がまだ無いので、変化は次回（毎朝4時の更新）から出ます。</div>`;
+  const L = [], j = a => a.join("、");
+  if (ch.up.length) L.push(`<span class="chg up">苦手が強まった</span> ${esc(j(ch.up.map(x => `${x.mid}（${x.from}→${x.to}位）`)))}`);
+  if (ch.new.length) L.push(`<span class="chg new">新しく上位に</span> ${esc(j(ch.new.map(x => `${x.mid}（${x.to}位）`)))}`);
+  if (ch.down.length) L.push(`<span class="chg down">苦手が弱まった</span> ${esc(j(ch.down.map(x => `${x.mid}（${x.from}→${x.to}位）`)))}`);
+  if (ch.out.length) L.push(`<span class="chg down">上位から外れた</span> ${esc(j(ch.out.map(x => `${x.mid}（${x.from}位→${x.to ? x.to + "位" : "圏外"}）`)))}`);
+  if (ch.better.length) L.push(`<span class="chg down">苦手度が大きく下がった</span> ${esc(j(ch.better.map(x => `${x.mid} ${x.d}`)))}`);
+  return `<div class="cz-chg"><b>前回（${esc(ch.since.slice(5).replace("-", "/"))}）からの変化</b>${L.length ? L.map(x => `<div>${x}</div>`).join("") : '<div class="note">大きな変化はありません</div>'}</div>`;
+}
+function subjChanges(ch) {
+  if (!ch) return "";
+  const L = [...ch.subjUp.map(x => `<span class="chg up">苦手度が上がった</span> ${esc(x.subject)} +${x.d}`), ...ch.subjDown.map(x => `<span class="chg down">苦手度が下がった</span> ${esc(x.subject)} ${x.d}`)];
+  return `<div class="cz-chg"><b>前回（${esc(ch.since.slice(5).replace("-", "/"))}）からの変化</b>${L.length ? L.map(x => `<div>${x}</div>`).join("") : '<div class="note">大きな変化はありません</div>'}</div>`;
 }
 // メニューの単元の問題を解く（臨時の演習。復習の予定には反映しない）。克服していない問題だけ。全部克服なら全部
 function startUnit(key) {
