@@ -143,6 +143,11 @@ details.grp>summary.subj>span{margin-left:auto;white-space:nowrap;font-size:12px
 .chip.pick[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
 .chip .x{border:0;background:transparent;color:inherit;padding:0 0 0 4px;font-size:14px;line-height:1}
 .tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+/* 苦手キーワード（答え合わせのあとに登録。2026-12-08〜） */
+.chip.kw{border-color:var(--tri);color:var(--tri)}
+.kwbox{margin-top:14px;padding:10px 12px;border:1px dashed var(--tri);border-radius:10px}
+.kwbox .lbl{font-weight:700;color:var(--tri);margin-right:6px}
+.kwbox input{min-width:10em}
 .tags input{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 8px;width:9em}
 .tags>button:not(.chip){padding:4px 10px}
 .tagbar{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}

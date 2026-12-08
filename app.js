@@ -198,6 +198,9 @@ const leechPill = d => d.leech ? `<span class="pill leech" title="×・△にし
 const statText = s => !s.total ? "" : `<span class="stat" title="練習も含めた、これまでの記録（${s.total}回）">最後に解いた ${ld(s.lastAt)}・×${s.x} △${s.tri} ○${s.ok}${s.triRun >= 2 ? `・△が${s.triRun}回続いている` : s.missRun >= 2 ? `・×△が${s.missRun}回続いている` : ""}${s.neverOk ? "・まだ○なし" : ""}</span>`;
 const statusPills = r => r.d.miss > 0 ? `${leechPill(r.d)}<span class="pill miss">${r.d.miss}回間違い</span>${badges(r.d)}${statText(r.s)}` : '<span class="pill ok">○ QBで正解</span>';
 const tagChips = tags => tags.map(t => `<span class="chip">#${esc(t)}</span>`).join("");
+// 苦手キーワード（答え合わせのあとに登録。連問は全部の小問に付く）
+const kwOfPage = p => [...new Set(p.members.flatMap(m => m.it.kw || []))];
+const kwChips = kws => kws.map(k => `<span class="chip kw">🔑${esc(k)}</span>`).join("");
 // 連問の小問の文。以前の記録（114A91）は小問の文の代わりに前文が入っているので、その旨を出す（PCの取り込みで読み直すと直る）
 const subBody = (it, series) => { if (!series) return it.text; const x = QB.splitText(it.text);
   return x.body.trim() === x.pre.trim() ? "（この小問の文がまだ正しく取れていません。PCの拡張機能が次の取り込みでQBから読み直します）" : x.body; };
@@ -222,7 +225,7 @@ function card(p) {
   const lead = p.lead;
   return `<article class="item" data-key="${esc(p.key)}"><div class="top"><span class="qid">${esc(pageLabel(p))}</span>
     ${revTab() && pageRevDone(p) ? '<span class="pill done">今日の復習 済み</span>' : ""}${lead.it.required ? '<span class="pill due">必修</span>' : ""}${series ? '<span class="pill">連問</span>' : statusPills(lead)}
-    ${series ? "" : `<span>最後に間違えた ${lead.d.lastMissAt ? ld(lead.d.lastMissAt) : "-"}</span>`}${tagChips(tagsOfPage(p))}</div>
+    ${series ? "" : `<span>最後に間違えた ${lead.d.lastMissAt ? ld(lead.d.lastMissAt) : "-"}</span>`}${tagChips(tagsOfPage(p))}${kwChips(kwOfPage(p))}</div>
     ${series ? `<div class="q">${esc(pre)}</div>` : ""}${imgTags(pim.pre)}${subs}
     <div class="acts"><button class="go" data-act="solve">この問題を解く</button><button data-act="del">削除</button>${p.members.some(m => m.d.cleared) ? '<button data-act="back">一覧に戻す</button>' : ""}${p.members.some(m => m.d.leech) ? '<button data-act="unleech">苦手から外す</button>' : ""}</div></article>`;
 }
@@ -348,6 +351,7 @@ function coachUnit(U, i, byId) {
     <div class="rb">② この単元の間違えた問題を解き直す${done ? `（今日${done}問 解いた）` : ""}</div>
     <button class="go" data-coach="${esc(U.key)}"${rows.length ? "" : " disabled"}>この単元を解く（${open || rows.length}問）</button>
     <div class="rb">③ QBの科目別「${esc(U.subject)}」で、この単元の問題を解く</div>
+    ${(U.kws || []).length ? `<div class="rb">🔑 この単元の苦手キーワード：${U.kws.map(k => `<b>${esc(k.w)}</b>${k.rb ? `（RB ${esc(k.rb)}）` : ""}`).join("、")}</div>` : ""}
     ${bas.length ? `<details><summary>この単元の「基本事項」（QBの解説から${bas.length}件）</summary>${bas.map(([l, b]) => `<div class="bas"><small>${esc(l)}</small>\n${esc(b)}</div>`).join("")}</details>` : ""}</div>`;
 }
 function coachView(all) {
@@ -366,6 +370,7 @@ function coachView(all) {
     ${(coach.focus || []).map((U, i) => coachUnit(U, i + 1, byId)).join("")}
     ${(coach.untouched || []).length ? `<h3 class="cz-h">3. よく出るのにノートに記録の無い単元</h3><div class="cz-unit"><div class="why">解いたことがあるか確認。不安ならRBを読んでQBの科目別で解く</div>
       ${coach.untouched.map(U => `<div>・${esc(U.subject)} ＞ <b>${esc(U.mid)}</b>（10年で${U.freq}問・RB ${esc(U.rbRange)}）</div>`).join("")}</div>` : ""}
+    ${coachKw(all)}
     <h3 class="cz-h">苦手ランキング</h3>
     <div class="cz-unit"><div class="cz-rank">${(coach.ranking || []).map((U, i) => `<span class="n">${i + 1}</span>
       <div><div>${esc(U.mid)} <small class="note">${esc(U.subject)}・${U.n}問・10年で${U.freq}問</small></div><div class="cz-bar" style="width:${Math.round(U.score / top * 100)}%"></div></div>
@@ -373,6 +378,28 @@ function coachView(all) {
     <h3 class="cz-h">科目ごとの苦手度</h3>
     <div class="cz-unit"><div class="cz-subj">${(coach.subjects || []).map(x => `<span>${esc(x.subject)}</span><div class="cz-bar" style="width:${Math.round(x.score / stop * 100)}%"></div><span class="n">${x.n}問</span>`).join("")}</div></div>
     <p class="note">RBのページ画像つきの「苦手まとめ」は、PCのClaudeに「（単元名）のまとめを作って」と頼むと作られます。</p>`;
+}
+// 苦手キーワードの一覧：端末の記録から数える（登録した直後から出る）。RBのページはPCが調べた分（coach.json の keywords）
+function coachKw(all) {
+  const m = new Map();
+  for (const r of all) for (const k of r.it.kw || []) { if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
+  if (!m.size) return `<h3 class="cz-h">苦手キーワード</h3><div class="cz-unit"><div class="why">まだありません。問題を解いて答え合わせをしたあと、下の「苦手キーワード」の欄に忘れていた語を入れると、ここに集まり、メニュー作りに使われます。</div></div>`;
+  const rbOf = new Map(((coach && coach.keywords) || []).map(k => [k.w, k]));
+  const rows = [...m].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1)).slice(0, 30);
+  return `<h3 class="cz-h">苦手キーワード</h3><div class="cz-unit"><div class="cz-rank">${rows.map(([k, rs], i) => { const c = rbOf.get(k);
+    return `<span class="n">${i + 1}</span><div><div>🔑<b>${esc(k)}</b> <small class="note">${rs.length}問${c && c.unit ? "・" + esc(c.unit) : ""}${c && c.rb ? "・RB " + esc(c.rb) : ""}</small></div></div>
+      <button data-coachkw="${esc(k)}">解く</button>`; }).join("")}</div></div>`;
+}
+// 苦手キーワードの付いた問題を解く（臨時の演習）
+function startKw(k) {
+  const { all, byKey } = view();
+  const pages = pagesOf(all.filter(r => (r.it.kw || []).includes(k)), byKey);
+  if (!pages.length) return;
+  if (ses && !confirm(`途中の演習（${ses.name} ${qPosText(ses, ses.pos)}）があります。やめて新しく始めますか？`)) return;
+  ses = { id: Date.now().toString(36), day: today(), name: "キーワード：" + k, tab: "coach", free: true, done: [], keys: pages.map(p => p.key),
+    cnt: Object.fromEntries(pages.map(p => [p.key, p.picked.length || 1])), pos: 0, st: {}, shown: {}, open: true };
+  saveSes();
+  openSession();
 }
 // メニューの単元の問題を解く（臨時の演習。復習の予定には反映しない）。克服していない問題だけ。全部克服なら全部
 function startUnit(key) {
@@ -526,7 +553,18 @@ function showReview(top) {
         ${solve ? `<div class="judge">自己判定：${judgeBtns(it.id, st.judge)}<span class="note">${st.judge ? "この判定で記録しました" : "判定を選ぶと記録します"}</span></div>` : ""}` : ""}</div>`;
   }).join("");
   const tags = tagsOfPage(p);
-  const known = [...new Set(allItems().flatMap(it => it.tags || []))].filter(t => !tags.includes(t)).sort();
+  const every = allItems();
+  const known = [...new Set(every.flatMap(it => it.tags || []))].filter(t => !tags.includes(t)).sort();
+  // 苦手キーワード：これまでに登録した語を候補に出す（同じ言い方にそろえると、PCの集計でまとまる）
+  const kws = kwOfPage(p);
+  const kwCount = new Map();
+  for (const it of every) for (const k of it.kw || []) kwCount.set(k, (kwCount.get(k) || 0) + 1);
+  const kwKnown = [...kwCount.keys()].filter(k => !kws.includes(k)).sort((a, b) => kwCount.get(b) - kwCount.get(a) || (a < b ? -1 : 1));
+  const kwBox = shown ? `<div class="kwbox"><span class="lbl">苦手キーワード</span>
+      ${kws.map(k => `<span class="chip kw">🔑${esc(k)}<button class="x" data-unkw="${esc(k)}" aria-label="キーワード ${esc(k)} を外す">×</button></span>`).join("")}
+      <input id="kwIn" list="kwList" placeholder="忘れていた語を入れる" enterkeyhint="done" autocomplete="off"><button id="kwAdd">登録</button>
+      <datalist id="kwList">${kwKnown.map(k => `<option value="${esc(k)}">`).join("")}</datalist>
+      <div class="note">この問題で忘れていた語・あやふやだった語。PCのメニュー作りで、苦手をピンポイントに絞るのに使います（「、」で区切ると複数）</div></div>` : "";
   const nAns = !series ? answersOf(p.lead.it).length : 0;
   const last = ses.pos + 1 >= pages.length;
   const y = window.scrollY;
@@ -539,7 +577,7 @@ function showReview(top) {
       <input id="tagIn" list="tagList" placeholder="タグを追加" enterkeyhint="done" autocomplete="off"><button id="tagAdd">追加</button>
       <datalist id="tagList">${known.map(t => `<option value="${esc(t)}">`).join("")}</datalist>
       ${known.slice(0, 8).map(t => `<button class="chip pick" data-addtag="${esc(t)}">+#${esc(t)}</button>`).join("")}</div>
-    ${series ? `<div class="q">${esc(pre)}</div>` : ""}${imgTags(pim.pre)}${subs}${series && shown ? seriesExp(p) : ""}</article>
+    ${series ? `<div class="q">${esc(pre)}</div>` : ""}${imgTags(pim.pre)}${subs}${series && shown ? seriesExp(p) : ""}${kwBox}</article>
     <div class="nav"><button id="rvPrev"${ses.pos ? "" : " disabled"}>← 前の問題</button>
       ${shown ? `<button class="go" id="rvNext">${last ? "終わる" : "次の問題 →"}</button>` : `<button class="go" id="rvShow">答え合わせ</button>`}
       ${shown || last ? "" : '<button id="rvSkip">次の問題 →</button>'}</div>
@@ -584,6 +622,9 @@ $("reviewView").addEventListener("click", e => {
   const ad = t.closest("[data-addtag]");
   if (ad) { setTags(p, [...tagsOfPage(p), ad.dataset.addtag]); return; }
   if (t.closest("#tagAdd")) { addTagFromInput(p); return; }
+  const unk = t.closest("[data-unkw]");
+  if (unk) { setKw(p, kwOfPage(p).filter(x => x !== unk.dataset.unkw)); return; }
+  if (t.closest("#kwAdd")) { addKwFromInput(p); return; }
   const c = t.closest(".pickable");
   if (!c || shown) return;
   const it = p.members.find(m => m.it.id === c.dataset.q).it, st = stOf(it.id), n = c.dataset.n, multi = answersOf(it).length > 1;
@@ -593,6 +634,7 @@ $("reviewView").addEventListener("click", e => {
 });
 $("reviewView").addEventListener("keydown", e => {
   if (e.target.id === "tagIn" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); addTagFromInput(pageCache.p); }
+  else if (e.target.id === "kwIn" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); addKwFromInput(pageCache.p); }
   else if (e.target.classList && e.target.classList.contains("pickable") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click(); }
 });
 // ---- マウス・キー・音声の操作（拡張機能「QBマウス操作」と同じ。演習画面だけ）----
@@ -697,6 +739,20 @@ function setTags(p, tags) {
   for (const m of p.members) {
     local.ops = local.ops.filter(o => !(o.op === "tags" && o.qid === m.it.id)); // 同じ問題のタグは最後の1つだけ残す
     local.ops.push({ key: dev() + ":tags:" + m.it.id + ":" + now, qid: m.it.id, op: "tags", tags: uniq, at: now });
+  }
+  persistLocal();
+  showReview(false);
+}
+// 苦手キーワード：入力欄の語を足す（「、」「,」で区切ると複数）。その問題（連問は全部の小問）のキーワードをこの内容にする
+function addKwFromInput(p) {
+  const add = $("kwIn").value.split(/[、,，\n]/).map(v => v.trim().replace(/^[#🔑]/u, "")).filter(Boolean);
+  if (add.length) { setKw(p, [...kwOfPage(p), ...add]); toast("苦手キーワードを登録しました：" + add.join("・"), 2500); }
+}
+function setKw(p, kws) {
+  const now = new Date().toISOString(), uniq = [...new Set(kws)];
+  for (const m of p.members) {
+    local.ops = local.ops.filter(o => !(o.op === "kw" && o.qid === m.it.id)); // 同じ問題のキーワードは最後の1つだけ残す
+    local.ops.push({ key: dev() + ":kw:" + m.it.id + ":" + now, qid: m.it.id, op: "kw", kw: uniq, at: now });
   }
   persistLocal();
   showReview(false);
@@ -1006,9 +1062,9 @@ function openToggleLabel() { const g = grpEls(); $("openToggle").hidden = g.leng
 $("openToggle").onclick = () => { const g = grpEls(), open = g.some(x => !x.open); g.forEach(x => { x.open = open; }); setTimeout(openToggleLabel); };
 // メニューのボタン（単元を解く・総復習のタブへ）
 $("list").addEventListener("click", e => {
-  const b = e.target.closest("[data-coach],[data-goto]");
+  const b = e.target.closest("[data-coach],[data-goto],[data-coachkw]");
   if (!b) return;
-  if (b.dataset.goto) setTab(b.dataset.goto); else startUnit(b.dataset.coach);
+  if (b.dataset.goto) setTab(b.dataset.goto); else if (b.dataset.coachkw) startKw(b.dataset.coachkw); else startUnit(b.dataset.coach);
 });
 $("judgeSeg").onclick = e => { const b = e.target.closest("[data-j]"); if (!b) return; judgeSel = b.dataset.j; lsSet("qb_judge", judgeSel); render(); };
 // いま表示している一覧を1問ずつ（解き直して○でも、今日の復習の記録は今日のいちばん悪い評価のまま）

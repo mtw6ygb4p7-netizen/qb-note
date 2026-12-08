@@ -203,6 +203,7 @@ const QB = {
   // 端末ごとの記録ファイル（records/<端末>.json）に ops として残し、PCの拡張機能が取り込む。
   // Anki と同じく、項目ごとに「後から変えた方が勝つ」（at の新しい方）。解いた記録（attempts）は key でまとめるだけなので食い違わない。
   //   {key, qid, op: "tags", tags: [..], at}   タグをこの内容にする（tagsAt より新しいときだけ）
+  //   {key, qid, op: "kw", kw: [..], at}       苦手キーワードをこの内容にする（kwAt より新しいときだけ。2026-12-08〜。PCの tools/coach.py が苦手の特定に使う）
   //   {key, qid, op: "reset", at}             at までの○・◎を「−」にして、克服済みから一覧に戻す
   //   {key, qid, op: "delete", at}            削除（at より後にまた解いた記録があれば消さない）
   //   {key, qid, op: "unleech", at}           苦手から外す（at の日までの×・△を苦手の日数に数えない。また LEECH 日間違えると苦手に戻る）
@@ -212,6 +213,8 @@ const QB = {
       if (!out) break;
       if (o.op === "tags") {
         if (!out.tagsAt || o.at > out.tagsAt) out = { ...out, tags: [...(o.tags || [])], tagsAt: o.at };
+      } else if (o.op === "kw") {
+        if (!out.kwAt || o.at > out.kwAt) out = { ...out, kw: [...(o.kw || [])], kwAt: o.at };
       } else if (o.op === "reset") {
         if ((out.attempts || []).some((t) => t.at <= o.at && QB.isCorrect(t.judge)))
           out = { ...out, attempts: out.attempts.map((t) => (t.at <= o.at && QB.isCorrect(t.judge) ? { ...t, judge: "−" } : t)) };
