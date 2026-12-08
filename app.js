@@ -95,7 +95,8 @@ const FILTERS = { all: () => true,
                   triRun: r => r.s.triRun >= 2,           // いちばん新しい記録から△が2回以上続いている
                   missRun: r => r.s.missRun >= 2,         // ×か△が2回以上続いている
                   neverOk: r => r.s.neverOk,              // ○・◎になったことが一度も無い
-                  stale: r => !r.s.lastAt || QB.diffDays(today(), QB.dayKey(r.s.lastAt)) >= STALE_DAYS }; // 2週間以上解いていない
+                  stale: r => !r.s.lastAt || QB.diffDays(today(), QB.dayKey(r.s.lastAt)) >= STALE_DAYS, // 2週間以上解いていない
+                  kw: r => (r.it.kw || []).length > 0 };  // 苦手キーワード付き（赤い印「🔑要注意」）
 // 国試の回（114A91 → 114）。QBオリジナルなど回の無い問題は ""
 // 回の番号。追試は QB の exam_version が「1031」（103＋追試の1）、問題番号が「103追A17」の形なので「103追」にする
 const examNo = it => { const ev = String(it.examVersion || ""), m = String(it.label || "").match(/^改?(\d{2,3})(追)?[A-Z]/) || [];
@@ -201,6 +202,8 @@ const tagChips = tags => tags.map(t => `<span class="chip">#${esc(t)}</span>`).j
 // 苦手キーワード（答え合わせのあとに登録。連問は全部の小問に付く）
 const kwOfPage = p => [...new Set(p.members.flatMap(m => m.it.kw || []))];
 const kwChips = kws => kws.map(k => `<span class="chip kw">🔑${esc(k)}</span>`).join("");
+// 赤い印：苦手キーワードの付いた問題は「🔑要注意」（メニューの単元・キーワードの演習では先に出す）
+const kwRed = p => kwOfPage(p).length ? '<span class="pill kwred" title="苦手キーワードの付いた問題">🔑要注意</span>' : "";
 // 連問の小問の文。以前の記録（114A91）は小問の文の代わりに前文が入っているので、その旨を出す（PCの取り込みで読み直すと直る）
 const subBody = (it, series) => { if (!series) return it.text; const x = QB.splitText(it.text);
   return x.body.trim() === x.pre.trim() ? "（この小問の文がまだ正しく取れていません。PCの拡張機能が次の取り込みでQBから読み直します）" : x.body; };
@@ -224,7 +227,7 @@ function card(p) {
   }).join("");
   const lead = p.lead;
   return `<article class="item" data-key="${esc(p.key)}"><div class="top"><span class="qid">${esc(pageLabel(p))}</span>
-    ${revTab() && pageRevDone(p) ? '<span class="pill done">今日の復習 済み</span>' : ""}${lead.it.required ? '<span class="pill due">必修</span>' : ""}${series ? '<span class="pill">連問</span>' : statusPills(lead)}
+    ${kwRed(p)}${revTab() && pageRevDone(p) ? '<span class="pill done">今日の復習 済み</span>' : ""}${lead.it.required ? '<span class="pill due">必修</span>' : ""}${series ? '<span class="pill">連問</span>' : statusPills(lead)}
     ${series ? "" : `<span>最後に間違えた ${lead.d.lastMissAt ? ld(lead.d.lastMissAt) : "-"}</span>`}${tagChips(tagsOfPage(p))}${kwChips(kwOfPage(p))}</div>
     ${series ? `<div class="q">${esc(pre)}</div>` : ""}${imgTags(pim.pre)}${subs}
     <div class="acts"><button class="go" data-act="solve">この問題を解く</button><button data-act="del">削除</button>${p.members.some(m => m.d.cleared) ? '<button data-act="back">一覧に戻す</button>' : ""}${p.members.some(m => m.d.leech) ? '<button data-act="unleech">苦手から外す</button>' : ""}</div></article>`;
@@ -350,6 +353,7 @@ function coachUnit(U, i, byId) {
     <div class="rb">① RBを読む：<b>${esc((U.rbPages || []).join("、"))}</b>${U.rbRange ? `（単元の範囲 ${esc(U.rbRange)}）` : ""}</div>
     <div class="rb">② この単元の間違えた問題を解き直す${done ? `（今日${done}問 解いた）` : ""}</div>
     <button class="go" data-coach="${esc(U.key)}"${rows.length ? "" : " disabled"}>この単元を解く（${open || rows.length}問）</button>
+    ${rows.some(r => (r.it.kw || []).length) ? `<div class="note"><span class="pill kwred">🔑要注意</span> 苦手キーワード付きの${rows.filter(r => (r.it.kw || []).length).length}問を先に出します</div>` : ""}
     <div class="rb">③ QBの科目別「${esc(U.subject)}」で、この単元の問題を解く</div>
     ${(U.kws || []).length ? `<div class="rb">🔑 この単元の苦手キーワード：${U.kws.map(k => `<b>${esc(k.w)}</b>${k.rb ? `（RB ${esc(k.rb)}）` : ""}`).join("、")}</div>` : ""}
     ${bas.length ? `<details><summary>この単元の「基本事項」（QBの解説から${bas.length}件）</summary>${bas.map(([l, b]) => `<div class="bas"><small>${esc(l)}</small>\n${esc(b)}</div>`).join("")}</details>` : ""}</div>`;
@@ -408,6 +412,8 @@ function startUnit(key) {
   const { all, byKey } = view(), ids = new Set(U.ids || []);
   let rows = all.filter(r => ids.has(r.it.id) && !r.d.cleared);
   if (!rows.length) rows = all.filter(r => ids.has(r.it.id));
+  // 先に出す順：苦手キーワードの多い問題（🔑要注意）→ 苦手 → 間違い回数
+  rows.sort((a, b) => (b.it.kw || []).length - (a.it.kw || []).length || b.d.leech - a.d.leech || b.d.miss - a.d.miss);
   const pages = pagesOf(rows, byKey);
   if (!pages.length) { toast("この単元の問題が、この端末にまだありません（「同期する」を押してください）"); return; }
   if (ses && !confirm(`途中の演習（${ses.name} ${qPosText(ses, ses.pos)}）があります。やめて新しく始めますか？`)) return;
@@ -571,7 +577,7 @@ function showReview(top) {
   const done = ses.done || [], pageFree = ses.free || p.members.every(r => done.includes(r.it.id));
   const mode = pageFree ? `<span class="pill free">${ses.free ? "臨時の演習" : "今日もう解いた問題"}・復習の予定には反映しません</span>` : '<span class="pill due">総復習・復習の予定に反映します</span>';
   $("reviewView").innerHTML = `<div class="meta">${mode} ${esc(ses.name)} ${qPosText(ses, ses.pos)}問${nAns > 1 ? "　（" + nAns + "つ選ぶ）" : ""}</div>
-    <article class="item"><div class="top"><span class="qid">${esc(pageLabel(p))}</span>${p.lead.it.required ? '<span class="pill due">必修</span>' : ""}
+    <article class="item"><div class="top"><span class="qid">${esc(pageLabel(p))}</span>${kwRed(p)}${p.lead.it.required ? '<span class="pill due">必修</span>' : ""}
       ${series ? '<span class="pill">連問</span>' : `${leechPill(p.lead.d)}<span class="pill miss">${p.lead.d.miss}回間違い</span>`}</div>
     <div class="tags">${tags.map(t => `<span class="chip">#${esc(t)}<button class="x" data-untag="${esc(t)}" aria-label="タグ ${esc(t)} を外す">×</button></span>`).join("")}
       <input id="tagIn" list="tagList" placeholder="タグを追加" enterkeyhint="done" autocomplete="off"><button id="tagAdd">追加</button>

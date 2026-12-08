@@ -145,6 +145,8 @@ details.grp>summary.subj>span{margin-left:auto;white-space:nowrap;font-size:12px
 .tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
 /* 苦手キーワード（答え合わせのあとに登録。2026-12-08〜） */
 .chip.kw{border-color:var(--tri);color:var(--tri)}
+/* 赤い印「🔑要注意」：苦手キーワードの付いた問題（記録から毎回出す。保存する印は無い） */
+.pill.kwred{color:var(--accent-ink);background:var(--miss);border-color:var(--miss);font-weight:700}
 .kwbox{margin-top:14px;padding:10px 12px;border:1px dashed var(--tri);border-radius:10px}
 .kwbox .lbl{font-weight:700;color:var(--tri);margin-right:6px}
 .kwbox input{min-width:10em}
@@ -232,6 +234,7 @@ details.grp>summary.subj>span{margin-left:auto;white-space:nowrap;font-size:12px
         <option value="missRun">×・△が2回以上続いている</option>
         <option value="neverOk">まだ一度も○になっていない</option>
         <option value="stale">2週間以上解いていない</option>
+        <option value="kw">🔑苦手キーワード付き（要注意）</option>
       </select>
     </div>
     <div class="controls main">
