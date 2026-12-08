@@ -373,6 +373,7 @@ function coachUnit(U, i, byId) {
   const seen = new Set(), bas = [];
   for (const r of rows) { const b = basicsOf(r.it.explanation), k = b.slice(0, 60); if (b && !seen.has(k)) { seen.add(k); bas.push([r.it.label, b]); } }
   const why = [`ノートに${U.n}問（×${U.x} △${U.tri}）`, U.recent ? `この7日で${U.recent}回間違い` : "", U.leech ? `苦手${U.leech}問` : "",
+    U.anki ? `Anki ${U.anki}枚` : "",
     `過去10年で${U.freq}問出題`, U.stars ? "★".repeat(U.stars) : ""].filter(Boolean).join("・");
   return `<div class="cz-unit"><div class="path">${i ? i + ". " : ""}${esc(U.subject)} ＞ ${esc(U.big)}</div><div class="name">${esc(U.mid)}</div>
     <div class="why">${esc(why)}</div>
@@ -410,15 +411,25 @@ function coachView(all) {
     <p class="note">RBのページ画像つきの「苦手まとめ」は、PCのClaudeに「（単元名）のまとめを作って」と頼むと作られます。</p>`;
 }
 // 苦手キーワードの一覧：端末の記録から数える（登録した直後から出る）。RBのページはPCが調べた分（coach.json の keywords）
+// 出どころの印：QB（アプリで登録）／Anki（上位10・順位と前回からの変化）／苦手ノート
+const kwSrc = c => !c ? "" : c.anki ? `Anki ${c.anki.rank}位${c.anki.trend ? `（${c.anki.trend}）` : ""}・14日でもう一度${c.anki.again}回` : /苦手ノート/.test(c.src) ? "苦手ノート" : "";
+const rbBtn = (ref, w) => ext ? `<button class="rbref" data-rbref="${esc(ref)}" data-kwname="${esc(w)}">📖 ${esc(ref)}</button>` : `RB ${esc(ref)}`;
 function coachKw(all) {
   const m = new Map();
   for (const r of all) for (const k of r.it.kw || []) { if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
-  if (!m.size) return `<h3 class="cz-h">苦手キーワード</h3><div class="cz-unit"><div class="why">まだありません。問題を解いて答え合わせをしたあと、下の「苦手キーワード」の欄に忘れていた語を入れると、ここに集まり、メニュー作りに使われます。</div></div>`;
+  // Anki・苦手ノートの語（PCが作った coach.json から。QBの問題は付いていないので「解く」は無く、RBのページだけ）
+  const extra = ((coach && coach.keywords) || []).filter(k => !m.has(k.w) && !(k.ids || []).length);
+  const ankiRows = extra.filter(k => k.anki), noteRows = extra.filter(k => !k.anki);
+  const sub = rows => rows.map(k => `<span class="n">${k.anki ? k.anki.rank : "・"}</span><div><div>🔑<b>${esc(k.w)}</b> <small class="note">${esc(kwSrc(k))}${k.unit ? "・" + esc(k.unit) : ""}</small></div></div>
+      <span>${k.rb ? rbBtn(k.rb, k.w) : ""}</span>`).join("");
+  const more = (ankiRows.length ? `<div class="why" style="margin-top:10px">Ankiで覚えられていない語（上位${ankiRows.length}）</div><div class="cz-rank">${sub(ankiRows)}</div>` : "")
+    + (noteRows.length ? `<details style="margin-top:8px"><summary class="why">苦手ノートの語（${noteRows.length}）</summary><div class="cz-rank">${sub(noteRows)}</div></details>` : "");
+  if (!m.size) return `<h3 class="cz-h">苦手キーワード</h3><div class="cz-unit"><div class="why">QBの問題に登録した語はまだありません（答え合わせのあとの欄から登録すると、ここに集まります）。</div>${more}</div>`;
   const rbOf = new Map(((coach && coach.keywords) || []).map(k => [k.w, k]));
   const rows = [...m].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1)).slice(0, 30);
-  return `<h3 class="cz-h">苦手キーワード</h3><div class="cz-unit"><div class="cz-rank">${rows.map(([k, rs], i) => { const c = rbOf.get(k);
-    return `<span class="n">${i + 1}</span><div><div>🔑<b>${esc(k)}</b> <small class="note">${rs.length}問${c && c.unit ? "・" + esc(c.unit) : ""}${c && c.rb ? "・RB " + esc(c.rb) : ""}</small></div></div>
-      <button data-coachkw="${esc(k)}">解く</button>`; }).join("")}</div></div>`;
+  return `<h3 class="cz-h">苦手キーワード</h3><div class="cz-unit"><div class="why">QBの問題に登録した語</div><div class="cz-rank">${rows.map(([k, rs], i) => { const c = rbOf.get(k);
+    return `<span class="n">${i + 1}</span><div><div>🔑<b>${esc(k)}</b> <small class="note">QB ${rs.length}問${c && c.anki ? "・" + esc(kwSrc(c)) : ""}${c && c.unit ? "・" + esc(c.unit) : ""}${c && c.rb ? "・RB " + esc(c.rb) : ""}</small></div></div>
+      <button data-coachkw="${esc(k)}">解く</button>`; }).join("")}</div>${more}</div>`;
 }
 // 苦手キーワードの付いた問題を解く（臨時の演習）
 function startKw(k) {
@@ -1098,6 +1109,8 @@ function openToggleLabel() { const g = grpEls(); $("openToggle").hidden = g.leng
 $("openToggle").onclick = () => { const g = grpEls(), open = g.some(x => !x.open); g.forEach(x => { x.open = open; }); setTimeout(openToggleLabel); };
 // メニューのボタン（単元を解く・総復習のタブへ）
 $("list").addEventListener("click", e => {
+  const rr = e.target.closest("[data-rbref]");
+  if (rr) { rbShow({ label: "苦手キーワード", text: "🔑" + rr.dataset.kwname, choices: [], answer: "", kw: [] }, rr.dataset.rbref); return; }
   const b = e.target.closest("[data-coach],[data-goto],[data-coachkw]");
   if (!b) return;
   if (b.dataset.goto) setTab(b.dataset.goto); else if (b.dataset.coachkw) startKw(b.dataset.coachkw); else startUnit(b.dataset.coach);
