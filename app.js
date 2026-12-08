@@ -365,11 +365,15 @@ function render() {
 // PCの tools/coach.py が、×・△の問題をレビューブック（RB）の単元（科目＞大項目＞中項目）に分け、苦手度と過去10年の出題数から
 // 今日の重点単元を選ぶ（coach.json）。ここでは、その単元の間違えた問題を解き直すボタンと、解説の「基本事項」をまとめて出す。
 const daysLeft = () => coach ? QB.diffDays(coach.examDate, today()) : 0;
+// 今日もう解いた問題（総復習・QB・練習のどれでも）。メニューの「解く」からは外す（2026-12-08〜。総復習で解いた問題が二重に出ないように）
+const solvedToday = r => !!r.s.lastAt && QB.dayKey(r.s.lastAt) === today();
+// メニューから解く問題：克服していない問題（全部克服なら全部）のうち、今日まだ解いていないもの
+const unitRows = (all, ids) => { const inU = all.filter(r => ids.has(r.it.id)), act = inU.filter(r => !r.d.cleared);
+  return { left: (act.length ? act : inU).filter(r => !solvedToday(r)), done: inU.filter(solvedToday).length }; };
 const basicsOf = exp => { const m = String(exp || "").match(/基本事項(?:など)?\s*\n(?:基本事項\s*\n)?([\s\S]*)/); return m ? m[1].trim() : ""; };
 function coachUnit(U, i, byId) {
   const rows = (U.ids || []).map(id => byId.get(id)).filter(Boolean);
-  const open = rows.filter(r => !r.d.cleared).length;
-  const done = rows.filter(r => r.s.lastAt && QB.dayKey(r.s.lastAt) === today()).length;
+  const { left, done } = unitRows(rows, new Set(U.ids || []));
   const seen = new Set(), bas = [];
   for (const r of rows) { const b = basicsOf(r.it.explanation), k = b.slice(0, 60); if (b && !seen.has(k)) { seen.add(k); bas.push([r.it.label, b]); } }
   const why = [`ノートに${U.n}問（×${U.x} △${U.tri}）`, U.recent ? `この7日で${U.recent}回間違い` : "", U.leech ? `苦手${U.leech}問` : "",
@@ -378,9 +382,10 @@ function coachUnit(U, i, byId) {
   return `<div class="cz-unit"><div class="path">${i ? i + ". " : ""}${esc(U.subject)} ＞ ${esc(U.big)}</div><div class="name">${esc(U.mid)}</div>
     <div class="why">${esc(why)}</div>
     <div class="rb">① RBを読む：<b>${esc((U.rbPages || []).join("、"))}</b>${U.rbRange ? `（単元の範囲 ${esc(U.rbRange)}）` : ""}</div>
-    <div class="rb">② この単元の間違えた問題を解き直す${done ? `（今日${done}問 解いた）` : ""}</div>
-    <button class="go" data-coach="${esc(U.key)}"${rows.length ? "" : " disabled"}>この単元を解く（${open || rows.length}問）</button>
-    ${rows.some(r => (r.it.kw || []).length) ? `<div class="note"><span class="pill kwred">🔑要注意</span> 苦手キーワード付きの${rows.filter(r => (r.it.kw || []).length).length}問を先に出します</div>` : ""}
+    <div class="rb">② この単元の間違えた問題を解き直す</div>
+    <button class="go" data-coach="${esc(U.key)}"${left.length ? "" : " disabled"}>${left.length ? `この単元を解く（残り${left.length}問）` : "この単元は今日もう全部解きました"}</button>
+    ${done ? `<span class="note">今日もう解いた${done}問（総復習など）は外しています</span>` : ""}
+    ${left.some(r => (r.it.kw || []).length) ? `<div class="note"><span class="pill kwred">🔑要注意</span> 苦手キーワード付きの${left.filter(r => (r.it.kw || []).length).length}問を先に出します</div>` : ""}
     <div class="rb">③ QBの科目別「${esc(U.subject)}」で、この単元の問題を解く</div>
     ${(U.kws || []).length ? `<div class="rb">🔑 この単元の苦手キーワード：${U.kws.map(k => `<b>${esc(k.w)}</b>${k.rb ? `（RB ${esc(k.rb)}）` : ""}`).join("、")}</div>` : ""}
     ${bas.length ? `<details><summary>この単元の「基本事項」（QBの解説から${bas.length}件）</summary>${bas.map(([l, b]) => `<div class="bas"><small>${esc(l)}</small>\n${esc(b)}</div>`).join("")}</details>` : ""}</div>`;
@@ -388,6 +393,7 @@ function coachUnit(U, i, byId) {
 function coachView(all) {
   if (!coach) return `<div class="empty"><b>メニューはまだありません</b>PCのClaudeに「今日何やる？」と頼むと作られます。そのあと「同期する」を押してください。</div>`;
   const byId = new Map(all.map(r => [r.it.id, r]));
+  const leftOf = U => unitRows(all, new Set(U.ids || [])).left.length;
   const due = all.filter(r => r.d.inToday), dueLeft = due.filter(r => !r.d.doneToday).length;
   const old = QB.diffDays(today(), QB.dayKey(coach.builtAt));
   const top = Math.max(1, ...(coach.ranking || []).map(U => U.score)), stop = Math.max(1, ...(coach.subjects || []).map(x => x.score));
@@ -405,7 +411,7 @@ function coachView(all) {
     <h3 class="cz-h">苦手ランキング</h3>
     <div class="cz-unit"><div class="cz-rank">${(coach.ranking || []).map((U, i) => `<span class="n">${i + 1}</span>
       <div><div>${esc(U.mid)} <small class="note">${esc(U.subject)}・${U.n}問・10年で${U.freq}問</small></div><div class="cz-bar" style="width:${Math.round(U.score / top * 100)}%"></div></div>
-      <button data-coach="${esc(U.key)}">解く</button>`).join("")}</div></div>
+      ${(n => n ? `<button data-coach="${esc(U.key)}">解く（${n}）</button>` : '<span class="note">今日済み</span>')(leftOf(U))}`).join("")}</div></div>
     <h3 class="cz-h">科目ごとの苦手度</h3>
     <div class="cz-unit"><div class="cz-subj">${(coach.subjects || []).map(x => `<span>${esc(x.subject)}</span><div class="cz-bar" style="width:${Math.round(x.score / stop * 100)}%"></div><span class="n">${x.n}問</span>`).join("")}</div></div>
     <p class="note">RBのページ画像つきの「苦手まとめ」は、PCのClaudeに「（単元名）のまとめを作って」と頼むと作られます。</p>`;
@@ -429,13 +435,13 @@ function coachKw(all) {
   const rows = [...m].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1)).slice(0, 30);
   return `<h3 class="cz-h">苦手キーワード</h3><div class="cz-unit"><div class="why">QBの問題に登録した語</div><div class="cz-rank">${rows.map(([k, rs], i) => { const c = rbOf.get(k);
     return `<span class="n">${i + 1}</span><div><div>🔑<b>${esc(k)}</b> <small class="note">QB ${rs.length}問${c && c.anki ? "・" + esc(kwSrc(c)) : ""}${c && c.unit ? "・" + esc(c.unit) : ""}${c && c.rb ? "・RB " + esc(c.rb) : ""}</small></div></div>
-      <button data-coachkw="${esc(k)}">解く</button>`; }).join("")}</div>${more}</div>`;
+      ${(n => n ? `<button data-coachkw="${esc(k)}">解く（${n}）</button>` : '<span class="note">今日済み</span>')(rs.filter(r => !solvedToday(r)).length)}`; }).join("")}</div>${more}</div>`;
 }
 // 苦手キーワードの付いた問題を解く（臨時の演習）
 function startKw(k) {
   const { all, byKey } = view();
-  const pages = pagesOf(all.filter(r => (r.it.kw || []).includes(k)), byKey);
-  if (!pages.length) return;
+  const pages = pagesOf(all.filter(r => (r.it.kw || []).includes(k) && !solvedToday(r)), byKey);
+  if (!pages.length) { toast("このキーワードの問題は、今日もう全部解きました"); return; }
   if (ses && !confirm(`途中の演習（${ses.name} ${qPosText(ses, ses.pos)}）があります。やめて新しく始めますか？`)) return;
   ses = { id: Date.now().toString(36), day: today(), name: "キーワード：" + k, tab: "coach", free: true, done: [], keys: pages.map(p => p.key),
     cnt: Object.fromEntries(pages.map(p => [p.key, p.picked.length || 1])), pos: 0, st: {}, shown: {}, open: true };
@@ -447,8 +453,8 @@ function startUnit(key) {
   const U = [...(coach.focus || []), ...(coach.ranking || [])].find(u => u.key === key);
   if (!U) return;
   const { all, byKey } = view(), ids = new Set(U.ids || []);
-  let rows = all.filter(r => ids.has(r.it.id) && !r.d.cleared);
-  if (!rows.length) rows = all.filter(r => ids.has(r.it.id));
+  const rows = unitRows(all, ids).left;
+  if (!rows.length) { toast("この単元の問題は、今日もう全部解きました（総復習などで）"); return; }
   // 先に出す順：苦手キーワードの多い問題（🔑要注意）→ 苦手 → 間違い回数
   rows.sort((a, b) => (b.it.kw || []).length - (a.it.kw || []).length || b.d.leech - a.d.leech || b.d.miss - a.d.miss);
   const pages = pagesOf(rows, byKey);
