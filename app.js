@@ -453,7 +453,7 @@ const chgMark = (now, prev, isNew) => prev == null ? (isNew ? '<span class="chg 
   : prev > now ? `<span class="chg up" title="前回${prev}位">↑${prev - now}</span>` : prev < now ? `<span class="chg down" title="前回${prev}位">↓${now - prev}</span>` : "";
 const dMark = d => d == null ? "" : d >= 0.1 ? `<span class="chg up">+${d}</span>` : d <= -0.1 ? `<span class="chg down">${d}</span>` : '<span class="chg">±0</span>';
 function rankChanges(ch) {
-  if (!ch) return `<div class="cz-chg note">前回の記録がまだ無いので、変化は次回（毎朝4時の更新）から出ます。</div>`;
+  if (!ch) return `<div class="cz-chg note">比べる前回の記録が無いので、変化は次回（毎朝4時の更新）から出ます（計算のしかたを変えた日も比べません）。</div>`;
   const L = [], j = a => a.join("、");
   if (ch.up.length) L.push(`<span class="chg up">苦手が強まった</span> ${esc(j(ch.up.map(x => `${x.mid}（${x.from}→${x.to}位）`)))}`);
   if (ch.new.length) L.push(`<span class="chg new">新しく上位に</span> ${esc(j(ch.new.map(x => `${x.mid}（${x.to}位）`)))}`);
@@ -709,6 +709,7 @@ $("reviewView").addEventListener("keydown", e => {
 });
 // ---- マウス・キー・音声の操作（拡張機能「QBマウス操作」と同じ。演習画面だけ）----
 //   右クリック：答え合わせ前は答え合わせ（何も選んでいなければ自己判定を○にする）、答え合わせ後は次の問題
+//   中クリック（ホイール押し込み）：自己判定を△にする（答え合わせ前なら答え合わせもする。次へは進まない）
 //   左クリック：答え合わせ後は前の問題（ボタン・選択肢・入力欄などは、ふつうに押せる）。答え合わせ前はふつうの動き
 //   数字キー 1〜9：選択肢を選ぶ（複数選ぶ問題はもう一度押すと外れる。連問は、まだ選び終わっていない小問から）
 //   Alt+Q：マウス操作のオン・オフ　Alt+V：音声（「いち」「に」…で選択肢、「かいとう」で答え合わせ、「つぎ」「まえ」）
@@ -741,6 +742,19 @@ function answerNow() {
   clickId("rvShow");
   if (set) badgeMsg("自己判定を○にしました");
 }
+// 中クリック：自己判定を△にする（答え合わせ前なら答え合わせもする。次の問題へは進まない）
+function triangleNow() {
+  if (!ses || !pageCache || !$("rvShow") && !shownNow()) return;
+  const shown = shownNow();
+  for (const m of pageCache.p.members) {
+    if (m.d.miss <= 0) continue;
+    const st = stOf(m.it.id);
+    st.judge = "△";
+    if (shown) recordAttempt(m.it, st);
+  }
+  if (shown) { saveSes(); showReview(false); } else clickId("rvShow");
+  badgeMsg("自己判定を△にしました");
+}
 // 数字キー・音声の選択肢：まだ選び終わっていない小問（連問）から選ぶ
 function pickChoice(n) {
   if (!ses || !pageCache || shownNow()) return;
@@ -756,6 +770,14 @@ window.addEventListener("click", e => {
   if (e.target.closest && e.target.closest(MPASS)) return;
   e.preventDefault(); e.stopPropagation();
   clickId("rvPrev");
+}, true);
+window.addEventListener("mousedown", e => {
+  if (e.button === 1 && mouseOn && inPractice() && !(e.target.closest && e.target.closest("input, textarea, select, a"))) e.preventDefault(); // 自動スクロールを止める
+}, true);
+window.addEventListener("auxclick", e => {
+  if (e.button !== 1 || !e.isTrusted || !mouseOn || !inPractice() || (e.target.closest && e.target.closest("input, textarea, select, a"))) return;
+  e.preventDefault(); e.stopPropagation();
+  triangleNow();
 }, true);
 window.addEventListener("contextmenu", e => {
   if (!mouseOn || !inPractice() || (e.target.closest && e.target.closest("input, textarea, select, a"))) return;
