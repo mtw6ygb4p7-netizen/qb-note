@@ -403,6 +403,7 @@ function coachView(all) {
     <h3 class="cz-h">1. 総復習</h3>
     <div class="cz-unit"><div>${dueLeft ? `今日の総復習 <b>残り${dueLeft}問</b>（済み${due.length - dueLeft}）` : "今日の総復習は終わりました"}</div>
     ${dueLeft ? '<button class="go" data-goto="due">総復習のタブへ</button>' : ""}</div>
+    ${coachCycle()}
     <h3 class="cz-h">2. 今日の重点単元</h3>
     ${(coach.focus || []).map((U, i) => coachUnit(U, i + 1, byId)).join("")}
     ${(coach.untouched || []).length ? `<h3 class="cz-h">3. よく出るのにノートに記録の無い単元</h3><div class="cz-unit"><div class="why">解いたことがあるか確認。不安ならRBを読んでQBの科目別で解く</div>
@@ -466,6 +467,49 @@ function subjChanges(ch) {
   if (!ch) return "";
   const L = [...ch.subjUp.map(x => `<span class="chg up">苦手度が上がった</span> ${esc(x.subject)} +${x.d}`), ...ch.subjDown.map(x => `<span class="chg down">苦手度が下がった</span> ${esc(x.subject)} ${x.d}`)];
   return `<div class="cz-chg"><b>前回（${esc(ch.since.slice(5).replace("-", "/"))}）からの変化</b>${L.length ? L.map(x => `<div>${x}</div>`).join("") : '<div class="note">大きな変化はありません</div>'}</div>`;
+}
+// ---- QB周回（2026-12-10〜）：QBの科目別を優先順位の順に回す。PCが並べ（coach.json の cycle）、済みの印はこの端末の報告も足して出す ----
+// 「一周した」→ 正答率を聞いて、操作 {op: "cycle", code, round, rate} を残す（同期で records/ に送り、PCが次の並びに使う）
+function cycleDone() {
+  const cy = coach && coach.cycle;
+  if (!cy) return {};
+  const done = Object.fromEntries(cy.items.filter(x => x.done).map(x => [x.code, x.done]));
+  const ops = [...Object.values(others).flatMap(o => o.ops || []), ...(local.ops || [])].filter(o => o.op === "cycle" && o.round === cy.round)
+    .sort((a, b) => a.at < b.at ? -1 : 1);
+  for (const o of ops) { if (o.undo) delete done[o.code]; else done[o.code] = { at: o.at.slice(0, 10), rate: o.rate }; }
+  return done;
+}
+function coachCycle() {
+  const cy = coach && coach.cycle;
+  if (!cy) return "";
+  const done = cycleDone(), n = cy.items.filter(x => done[x.code]).length;
+  const next = cy.items.filter(x => !done[x.code]).slice(0, 3).map(x => x.code);
+  const row = (x, i) => { const d = done[x.code];
+    return `<span class="n">${i + 1}</span><div><div>${d ? "✓ " : ""}<b>${esc(x.code)} ${esc(x.name)}</b>${!d && next.includes(x.code) ? ' <span class="pill due">次はこれ</span>' : ""}
+      <small class="note">苦手度${x.score}・10年で${x.freq}問${x.rate != null ? `・正答率${x.rate}%` : ""}${d ? `・${esc(d.at.slice(5).replace("-", "/"))}に一周${d.rate != null ? `（${d.rate}%）` : ""}` : ""}</small></div></div>
+      ${d ? `<button data-cycundo="${esc(x.code)}">取り消す</button>` : `<button class="go" data-cyc="${esc(x.code)}">一周した</button>`}`; };
+  return `<h3 class="cz-h">QB周回（${cy.round}周目）</h3><div class="cz-unit">
+    <div>${n}/${cy.total}科目 済み${n >= cy.total ? "　<b>この周は全部終わりました</b>（次の周は、毎朝4時の更新か「今日何やる？」で並べ直します）" : ""}</div>
+    <div class="cz-bar" style="width:${Math.round(n / Math.max(1, cy.total) * 100)}%;margin:6px 0"></div>
+    <div class="why">QBの科目別を上から順に。一周したら「一周した」を押して、QBに出る正答率を入れてください（正答率が高い科目は後ろに下がり、次の周から飛ばすこともあります）</div>
+    <div class="cz-rank">${cy.items.map(row).join("")}</div>
+    ${cy.skipped.length ? `<div class="note" style="margin-top:8px">この周は飛ばす（得意：正答率${cy.skipRate}%以上で苦手度が低い）：${esc(cy.skipped.map(x => `${x.code} ${x.name}（${x.rate}%）`).join("、"))}</div>` : ""}</div>`;
+}
+function reportCycle(code, undo) {
+  const cy = coach && coach.cycle, x = cy && cy.items.find(i => i.code === code);
+  if (!x) return;
+  let rate = null;
+  if (!undo) {
+    const v = prompt(`${x.code} ${x.name} を一周しましたね。QBに出た正答率（%）を入れてください（分からなければ空のままOK）`, "");
+    if (v === null) return;
+    const m = String(v).match(/\d{1,3}/);
+    rate = m ? Math.min(100, Number(m[0])) : null;
+  } else if (!confirm(`${x.code} ${x.name} の「一周した」を取り消しますか？`)) return;
+  const now = new Date().toISOString();
+  local.ops.push({ key: dev() + ":cycle:" + code + ":" + now, qid: "", op: "cycle", code, round: cy.round, rate, at: now, ...(undo ? { undo: true } : {}) });
+  persistLocal();
+  render();
+  toast(undo ? "取り消しました" : `記録しました（${x.name}${rate != null ? "・" + rate + "%" : ""}）。「同期する」でPCに届き、次の並びに使われます`, 5000);
 }
 // メニューの単元の問題を解く（臨時の演習。復習の予定には反映しない）。克服していない問題だけ。全部克服なら全部
 function startUnit(key) {
@@ -889,7 +933,8 @@ async function importData(obj) {
   const keep = local.attempts.filter(t => known.get(t.key) !== t.judge);
   const lost = keep.filter(t => !ids.has(t.qid)).length;
   // 操作も、PCに入ったもの（当てても変わらない）は外す。問題が無くなったものも外す
-  const ops = (local.ops || []).filter(o => { const it = byId(o.qid); if (!it) return false; const a = QB.applyOps(it, [o]); return a === null || JSON.stringify(a) !== JSON.stringify(it); });
+  const ops = (local.ops || []).filter(o => { if (o.op === "cycle") return true; // QB周回の報告（問題に付かない）は残す
+    const it = byId(o.qid); if (!it) return false; const a = QB.applyOps(it, [o]); return a === null || JSON.stringify(a) !== JSON.stringify(it); });
   data = { exportedAt: obj.exportedAt, importedAt: new Date().toISOString(), items: obj.items || {}, examItems: obj.examItems || {} };
   if (obj.images) images = obj.images; // 同期の data.json には画像が入らない（images/ から別に受け取る）
   const keys = new Set([...keep.map(t => t.key), ...ops.map(o => o.key)]);
@@ -1156,6 +1201,8 @@ function openToggleLabel() { const g = grpEls(); $("openToggle").hidden = g.leng
 $("openToggle").onclick = () => { const g = grpEls(), open = g.some(x => !x.open); g.forEach(x => { x.open = open; }); setTimeout(openToggleLabel); };
 // メニューのボタン（単元を解く・総復習のタブへ）
 $("list").addEventListener("click", e => {
+  const cyb = e.target.closest("[data-cyc],[data-cycundo]");
+  if (cyb) { reportCycle(cyb.dataset.cyc || cyb.dataset.cycundo, !!cyb.dataset.cycundo); return; }
   const rr = e.target.closest("[data-rbref]");
   if (rr) { rbShow({ label: "苦手キーワード", text: "🔑" + rr.dataset.kwname, choices: [], answer: "", kw: [] }, rr.dataset.rbref); return; }
   const b = e.target.closest("[data-coach],[data-goto],[data-coachkw]");
