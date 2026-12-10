@@ -408,6 +408,7 @@ function coachView(all) {
     ${(coach.untouched || []).length ? `<h3 class="cz-h">3. よく出るのにノートに記録の無い単元</h3><div class="cz-unit"><div class="why">解いたことがあるか確認。不安ならRBを読んでQBの科目別で解く</div>
       ${coach.untouched.map(U => `<div>・${esc(U.subject)} ＞ <b>${esc(U.mid)}</b>（10年で${U.freq}問・RB ${esc(U.rbRange)}）</div>`).join("")}</div>` : ""}
     ${coachKw(all)}
+    ${coachPrio(all)}
     <h3 class="cz-h">苦手ランキング</h3>
     <div class="cz-unit"><div class="cz-rank">${(coach.ranking || []).map((U, i) => `<span class="n">${i + 1}</span>
       <div><div>${esc(U.mid)}${chgMark(i + 1, U.prev, !!coach.changes)} <small class="note">${esc(U.subject)}・${U.n}問・10年で${U.freq}問</small></div><div class="cz-bar" style="width:${Math.round(U.score / top * 100)}%"></div></div>
@@ -466,6 +467,84 @@ function subjChanges(ch) {
   if (!ch) return "";
   const L = [...ch.subjUp.map(x => `<span class="chg up">苦手度が上がった</span> ${esc(x.subject)} +${x.d}`), ...ch.subjDown.map(x => `<span class="chg down">苦手度が下がった</span> ${esc(x.subject)} ${x.d}`)];
   return `<div class="cz-chg"><b>前回（${esc(ch.since.slice(5).replace("-", "/"))}）からの変化</b>${L.length ? L.map(x => `<div>${x}</div>`).join("") : '<div class="note">大きな変化はありません</div>'}</div>`;
+}
+// ---- 科目の優先順位（参考。2026-12-10〜）----
+// QBの科目別26科目ごとに、3つの正答率（どれも「問題・カードごとの最後の判定」で数える）から得意指数と苦手指数を出し、
+// 苦手に傾いている科目から並べる。
+//   QB      ：QBで解いた全問題の最後の判定（拡張機能が「QBからデータを読み込む」で残す data.qbHist。科目は data.qbSubj、
+//             科目別に無い問題はPCが問題文から推定した coach.examSubj）
+//   ノート  ：間違えた問題ノートの各問題の最後の判定（総復習・練習・QB）。科目は QB の記号、無ければ coach.rbmap のページの科目
+//   Anki    ：【国試1】のカードを解いた日ごとの最初の答え（もう一度＝×、それ以外＝○）。これまでの全部の日。PCが数える（coach.ankiSubj）
+// 正答率は 60% を5問分足して少ない数でぶれないようにし、QB 0.5・ノート 0.3・Anki 0.2 の重み（数が20に満たない分は軽く）で平均＝得意指数。
+// 苦手指数＝(100−得意指数)×0.6＋（その科目の苦手度÷いちばん高い科目の苦手度×100）×0.4。
+// 傾き＝（苦手指数−得意指数）の、全科目の真ん中からのずれ（＋＝自分の中で苦手寄り）。傾きの大きい順に並べる。
+// 「演習完了」：PCではQBから読み込み→同期してから並べ直す。iPad・iPhoneでは同期してから並べ直す。押す前の順位と比べて↑↓を出す。
+const PRIO_W = { qb: 0.5, note: 0.3, anki: 0.2 };
+function subjOfItem(it) {
+  if (QB_SUBJECTS[it.subjectCode]) return it.subjectCode;
+  const p = ((coach && coach.rbmap) || {})[it.id];
+  const c = p && p[0] ? p[0].split("-")[0] : "";
+  return QB_SUBJECTS[c] ? c : "";
+}
+function prioStats(all) {
+  const S = {}, add = (code, src, ok) => { if (!QB_SUBJECTS[code]) return; const s = (S[code] = S[code] || { qb: [0, 0], note: [0, 0], anki: [0, 0] }); s[src][0]++; if (ok) s[src][1]++; };
+  const subj = data.qbSubj || {}, extra = (coach && coach.examSubj) || {};
+  for (const [id, h] of Object.entries(data.qbHist || {})) {
+    const st = h[2]; if (!st) continue;
+    add((subj[id] && subj[id].c) || extra[id] || "", "qb", st >= 3);
+  }
+  for (const r of all) {
+    const last = r.d.attempts.filter(t => t.judge && t.judge !== "−").slice(-1)[0];
+    if (last) add(subjOfItem(r.it), "note", QB.isCorrect(last.judge));
+  }
+  for (const [code, a] of Object.entries((coach && coach.ankiSubj) || {})) { if (!QB_SUBJECTS[code]) continue; const s = (S[code] = S[code] || { qb: [0, 0], note: [0, 0], anki: [0, 0] }); s.anki = [a.n, a.ok]; }
+  const score = Object.fromEntries(((coach && coach.subjAll) ? Object.entries(coach.subjAll) : (coach && coach.subjects || []).map(x => [x.code, x.score])));
+  const top = Math.max(1, ...Object.values(score));
+  const out = QB_SUBJECT_ORDER.map(code => {
+    const s = S[code] || { qb: [0, 0], note: [0, 0], anki: [0, 0] };
+    let wsum = 0, g = 0;
+    const rates = {};
+    for (const src of ["qb", "note", "anki"]) {
+      const [n, ok] = s[src];
+      rates[src] = n ? Math.round(ok / n * 100) : null;
+      const w = PRIO_W[src] * Math.min(1, n / 20);
+      if (!w) continue;
+      g += w * (ok + 0.6 * 5) / (n + 5); wsum += w;
+    }
+    const good = wsum ? Math.round(g / wsum * 100) : 60;
+    const bad = Math.round((100 - good) * 0.6 + (score[code] || 0) / top * 100 * 0.4);
+    return { code, name: QB_SUBJECTS[code], good, bad, raw: bad - good, n: s, rates, known: wsum > 0 };
+  });
+  // 傾き＝（苦手指数−得意指数）を、全科目の真ん中からのずれにする（＋＝自分の中で苦手寄り、−＝得意寄り）
+  const mid = out.map(r => r.raw).sort((a, b) => a - b)[Math.floor(out.length / 2)];
+  for (const r of out) r.tilt = r.raw - mid;
+  return out.sort((a, b) => b.tilt - a.tilt || b.bad - a.bad);
+}
+function coachPrio(all) {
+  if (!coach) return "";
+  const rows = prioStats(all), prev = lsGet("qb_prio_prev", null);
+  const pr = prev ? Object.fromEntries(prev.order.map((c, i) => [c, i + 1])) : {};
+  const hasQb = Object.keys(data.qbHist || {}).length;
+  const src = (r, k, label, unit) => r.n[k][0] ? `${label} ${r.rates[k]}%（${r.n[k][0]}${unit}）` : "";
+  return `<h3 class="cz-h">科目の優先順位（参考）</h3><div class="cz-unit">
+    <div class="why">得意指数と苦手指数のどちらに傾いているかで並べています（傾き＋＝あなたの科目の中で苦手寄り。上ほど優先）。QBの科目別で解き終わったら「演習完了」を押すと、○△×を読み込んで並べ直します。</div>
+    <button class="go" id="prioDone" style="margin:8px 0">演習完了（記録を読み込んで並べ直す）</button>
+    ${prev ? `<span class="note">↑↓は ${esc(new Date(prev.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))} の「演習完了」の前との比較</span>` : ""}
+    ${hasQb ? "" : '<div class="note">QBの解答の記録はまだありません（PCの拡張機能を新しくして「QBからデータを読み込む」を押すと入ります）。今はノートとAnkiだけで出しています。</div>'}
+    <div class="cz-rank">${rows.map((r, i) => `<span class="n">${i + 1}</span>
+      <div><div><b>${esc(r.code)} ${esc(r.name)}</b>${prev ? chgMark(i + 1, pr[r.code], false) : ""} <small class="note">苦手${r.bad}・得意${r.good}（傾き${r.tilt > 0 ? "+" : ""}${r.tilt}${r.tilt > 0 ? "・苦手寄り" : r.tilt < 0 ? "・得意寄り" : ""}）</small></div>
+        <div class="tilt"><span class="tb" style="width:${Math.min(50, Math.abs(r.tilt) / 2)}%;${r.tilt >= 0 ? "left:50%;background:var(--miss)" : `right:50%;background:var(--ok)`}"></span></div>
+        <small class="note">${esc([src(r, "qb", "QB", "問"), src(r, "note", "ノート", "問"), src(r, "anki", "Anki", "回")].filter(Boolean).join("・") || "まだ記録がありません")}</small></div>
+      <span></span>`).join("")}</div></div>`;
+}
+let prioPending = false;
+async function prioDone() {
+  const before = prioStats(view().all).map(r => r.code);
+  lsSet("qb_prio_prev", { at: Date.now(), order: before });
+  if (ext) { // PC：QBから読み込み（○・◎も含む全解答の最後の判定）→ 終わったら同期して並べ直す
+    prioPending = true; $("catchupBtn").click(); toast("QBから○△×を読み込んでいます（1〜2分）。終わると同期して並べ直します", 6000);
+  } else if (gh.token) { await syncAll(); toast("同期して並べ直しました（iPadのQBで解いた分は、PCで「QBからデータを読み込む」を押すと入ります）", 7000); }
+  else { render(); toast("並べ直しました"); }
 }
 // メニューの単元の問題を解く（臨時の演習。復習の予定には反映しない）。克服していない問題だけ。全部克服なら全部
 function startUnit(key) {
@@ -890,7 +969,8 @@ async function importData(obj) {
   const lost = keep.filter(t => !ids.has(t.qid)).length;
   // 操作も、PCに入ったもの（当てても変わらない）は外す。問題が無くなったものも外す
   const ops = (local.ops || []).filter(o => { const it = byId(o.qid); if (!it) return false; const a = QB.applyOps(it, [o]); return a === null || JSON.stringify(a) !== JSON.stringify(it); });
-  data = { exportedAt: obj.exportedAt, importedAt: new Date().toISOString(), items: obj.items || {}, examItems: obj.examItems || {} };
+  data = { exportedAt: obj.exportedAt, importedAt: new Date().toISOString(), items: obj.items || {}, examItems: obj.examItems || {},
+    qbHist: obj.qbHist || {}, qbSubj: obj.qbSubj || {} }; // QBの全解答の最後の判定と科目（科目の優先順位用）
   if (obj.images) images = obj.images; // 同期の data.json には画像が入らない（images/ から別に受け取る）
   const keys = new Set([...keep.map(t => t.key), ...ops.map(o => o.key)]);
   local = { ...local, attempts: keep, ops, exported: local.exported.filter(k => keys.has(k)) };
@@ -1088,6 +1168,8 @@ window.addEventListener("message", e => {
         : m.pending ? "QBの新しい解答は、もうPCに入っています（PCで解いた分）。「同期する」を押すと、この画面に出ます"
         : "QBに新しい解答はありませんでした", 8000);
       lastCatchupDone = 0;
+      // 「演習完了」から：読み込みが終わったら同期して、科目の優先順位を並べ直す
+      if (prioPending) { prioPending = false; if (!c.error) syncAll().then(() => toast("○△×を読み込んで、科目の優先順位を並べ直しました", 6000)); }
     }
     onExtStatus(c, m.gh || {}, m.pending);
   } else if (m.type === "done") {
@@ -1156,6 +1238,7 @@ function openToggleLabel() { const g = grpEls(); $("openToggle").hidden = g.leng
 $("openToggle").onclick = () => { const g = grpEls(), open = g.some(x => !x.open); g.forEach(x => { x.open = open; }); setTimeout(openToggleLabel); };
 // メニューのボタン（単元を解く・総復習のタブへ）
 $("list").addEventListener("click", e => {
+  if (e.target.closest("#prioDone")) { prioDone(); return; }
   const rr = e.target.closest("[data-rbref]");
   if (rr) { rbShow({ label: "苦手キーワード", text: "🔑" + rr.dataset.kwname, choices: [], answer: "", kw: [] }, rr.dataset.rbref); return; }
   const b = e.target.closest("[data-coach],[data-goto],[data-coachkw]");
