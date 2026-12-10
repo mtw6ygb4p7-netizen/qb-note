@@ -401,8 +401,8 @@ function coachView(all) {
     <h3 class="cz-h">1. 総復習</h3>
     <div class="cz-unit"><div>${dueLeft ? `今日の総復習 <b>残り${dueLeft}問</b>（済み${due.length - dueLeft}）` : "今日の総復習は終わりました"}</div>
     ${dueLeft ? '<button class="go" data-goto="due">総復習のタブへ</button>' : ""}</div>
-    ${coachPrio(all)}
-    ${coachPrioExam(all)}
+    ${coachPrio()}
+    ${coachPrioExam()}
     <h3 class="cz-h">2. 今日の重点単元</h3>
     ${(coach.focus || []).map((U, i) => coachUnit(U, i + 1, byId)).join("")}
     ${(coach.untouched || []).length ? `<h3 class="cz-h">3. よく出るのにノートに記録の無い単元</h3><div class="cz-unit"><div class="why">解いたことがあるか確認。不安ならRBを読んでQBの科目別で解く</div>
@@ -445,128 +445,43 @@ function startKw(k) {
 // 前回からの変化（PCが作るときに、前の日までで最後に作ったランキングと比べる）。↑＝苦手が強まった／↓＝弱まった
 const chgMark = (now, prev, isNew) => prev == null ? (isNew ? '<span class="chg new">新</span>' : "")
   : prev > now ? `<span class="chg up" title="前回${prev}位">↑${prev - now}</span>` : prev < now ? `<span class="chg down" title="前回${prev}位">↓${now - prev}</span>` : "";
-// ---- 科目の優先順位（参考。2026-12-10〜。式は案C「正答率の差×量の重み」：2026-12-10 ユーザーと決定。標準偏差は使わない）----
-// QBの科目別26科目ごとに、材料ごとの「自分の平均と比べた正答率の差」に、解いた量の重み（√）をかけて比べる。
-// 母数で割るので「何回中か」で悪さが変わり、√(量)で、たくさん解いた科目ほど強く効く（4倍解いても2倍まで）。
-//   材料 s と数（科目 k ごと。どれも n＝解いた数、x＝できた数）：
-//     QB  ：QBで解いた問題（拡張機能が残す全解答の最後の判定 data.qbHist。科目は data.qbSubj／coach.examSubj）、できた＝○・◎
-//     Anki：【国試1】のカードを解いた日ごとの最初の答え（PCが数える coach.ankiSubj）、できた＝もう一度以外
-//     ノート：間違えた問題ノートで、最初に×・△にしたあとの解き直し、できた＝○・◎
-//   平均 p_s＝全科目の x の合計÷n の合計。1科目あたりの量 m_s＝全科目の n の合計÷26
-//   差 e＝(x÷n − p_s) × 100 × √(n ÷ m_s)（正答率の差［ポイント］×量の重み。量の重みは平均的な1科目の量で1.0）
-//   得意指数＝Σ w×max(0, e)、苦手指数＝Σ w×max(0, −e)（w：QB 0.5・Anki 0.2・ノート 0.3）
-//   傾き＝苦手指数−得意指数。大きい順に並べる（同じなら苦手指数の大きい順）
-// 「演習完了」：PCではQBから読み込み→同期してから並べ直す。iPad・iPhoneでは同期してから並べ直す。押す前の順位と比べて↑↓を出す。
-const PRIO = { qb: 0.5, anki: 0.2, re: 0.3 };
-function subjOfItem(it) {
-  if (QB_SUBJECTS[it.subjectCode]) return it.subjectCode;
-  const p = ((coach && coach.rbmap) || {})[it.id];
-  const c = p && p[0] ? p[0].split("-")[0] : "";
-  return QB_SUBJECTS[c] ? c : "";
+// ---- 科目の優先順位（問題演習・国試ver）。2026-12-10〜 ----
+// 毎朝4時のPCの自動実行（tools/coach.py build）で、その朝のQB・Anki・ノートの記録から1日1回決めたもの（coach.prio）をそのまま出す。
+// 計算のしかたは coach.py の subject_prio（案C「正答率の差×量の重み」。国試ver＝傾き×√(出題数÷平均)、得意寄りは÷）。
+// ↑↓は前の日の順位との比較。以前の「演習完了」ボタン（押すたびに読み込んで並べ直す）は、毎朝の自動にしたのでやめた（ユーザーの指示）。
+function prioHead(P) {
+  const hm = t => new Date(t).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const q = P.qb || {};
+  const qb = q.day === QB.dayKey(P.at) && q.readAt && !q.error ? `QBは ${hm(q.readAt)} に読み込み`
+    : `<span class="pend">QBは今朝読み込めませんでした${q.error ? "（" + esc(q.error) + "）" : ""}。前に読み込んだ記録で並べています</span>`;
+  return `<span class="note">${hm(P.at)} にPCで決めた順位（毎朝4時に自動で更新）・${qb}${P.prevDay ? `・↑↓は ${esc(P.prevDay.slice(5).replace("-", "/"))} との比較` : ""}${QB.dayKey(P.at) !== today() ? "・<b>今日の分はまだです</b>（「同期する」で届きます）" : ""}</span>`;
 }
-function prioStats(all) {
-  const S = Object.fromEntries(QB_SUBJECT_ORDER.map(c => [c, { qb: [0, 0], anki: [0, 0], re: [0, 0] }])); // [n, x]
-  const subj = data.qbSubj || {}, extra = (coach && coach.examSubj) || {};
-  for (const [id, h] of Object.entries(data.qbHist || {})) {
-    const code = (subj[id] && subj[id].c) || extra[id] || "";
-    if (!S[code] || !h[2]) continue;
-    S[code].qb[0]++; if (h[2] >= 3) S[code].qb[1]++;
-  }
-  for (const [code, a] of Object.entries((coach && coach.ankiSubj) || {})) if (S[code]) S[code].anki = [a.n, a.ok];
-  for (const r of all) { // ノート：最初に×・△にしたあとの解き直しと、そのうちできた数
-    const code = subjOfItem(r.it); if (!S[code]) continue;
-    const at = r.d.attempts.filter(t => t.judge && t.judge !== "−").sort((a, b) => a.at < b.at ? -1 : 1);
-    const f = at.findIndex(t => QB.isMiss(t.judge));
-    if (f < 0) continue;
-    for (const t of at.slice(f + 1)) { S[code].re[0]++; if (QB.isCorrect(t.judge)) S[code].re[1]++; }
-  }
-  const avg = {}, per = {};
-  for (const k in PRIO) {
-    let n = 0, x = 0; for (const c in S) { n += S[c][k][0]; x += S[c][k][1]; }
-    avg[k] = n ? x / n : null; per[k] = n / QB_SUBJECT_ORDER.length;
-  }
-  return QB_SUBJECT_ORDER.map(code => {
-    const s = S[code], e = {}, rate = {}, expect = {};
-    let good = 0, bad = 0;
-    for (const k in PRIO) {
-      const [n, x] = s[k];
-      rate[k] = n ? Math.round(x / n * 100) : null;
-      expect[k] = n && avg[k] != null ? n * avg[k] : 0;
-      e[k] = n && per[k] && avg[k] != null ? (x / n - avg[k]) * 100 * Math.sqrt(n / per[k]) : 0;
-      good += PRIO[k] * Math.max(0, e[k]); bad += PRIO[k] * Math.max(0, -e[k]);
-    }
-    return { code, name: QB_SUBJECTS[code], n: s, e, rate, good, bad, tilt: bad - good, avg, per };
-  }).sort((a, b) => b.tilt - a.tilt || b.bad - a.bad);
-}
-function coachPrio(all) {
-  if (!coach) return "";
-  const rows = prioStats(all), prev = lsGet("qb_prio_prev", null);
-  const pr = prev ? Object.fromEntries(prev.order.map((c, i) => [c, i + 1])) : {};
-  const hasQb = Object.keys(data.qbHist || {}).length, avg = rows[0] ? rows[0].avg : {};
-  const f1 = v => (v > 0 ? "+" : "") + v.toFixed(1);
-  const src = (r, k, label, unit) => r.n[k][0] ? `${label} ${r.rate[k]}%（${r.n[k][0]}${unit}・差${f1(r.e[k])}）` : "";
-  const pct = v => v == null ? "-" : Math.round(v * 100) + "%";
+function coachPrio() {
+  const P = coach && coach.prio;
+  if (!P) return `<h3 class="cz-h">科目の優先順位（問題演習）</h3><div class="cz-unit"><div class="why">この端末のメニューのデータが古いため、まだ出せません。上の「同期する」を押すと出ます。</div></div>`;
+  const f1 = v => (v > 0 ? "+" : "") + v.toFixed(1), avg = P.avg || {};
+  const pct = v => v == null ? "-" : v + "%";
+  const src = (r, k, label, unit) => r.n[k] ? `${label} ${r.rate[k]}%（${r.n[k]}${unit}・差${f1(r.e[k])}）` : "";
   return `<h3 class="cz-h">科目の優先順位（問題演習）</h3><div class="cz-unit">
-    <div class="why">あなたの平均（QB ${pct(avg.qb)}・Anki ${pct(avg.anki)}・ノートの解き直し ${pct(avg.re)}）と比べた正答率の差に、解いた量の重み（たくさん解いた科目ほど強く。4倍解いて2倍）をかけて並べています。傾き＋＝苦手寄り。上ほど優先。QBの科目別で解き終わったら「演習完了」を押すと、○△×を読み込んで並べ直します。</div>
-    <button class="go" id="prioDone" style="margin:8px 0"${prioBusy() ? " disabled" : ""}>${prioBusy() ? "読み込み中…" : "演習完了（記録を読み込んで並べ直す）"}</button>
-    <div id="prioStatus" class="prio-st">${prioStatusHtml()}</div>
-    ${prev ? `<span class="note">↑↓は ${esc(new Date(prev.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))} の「演習完了」の前との比較</span>` : ""}
-    ${hasQb ? "" : '<div class="note">QBの解答の記録はまだありません（PCの拡張機能を新しくして「QBからデータを読み込む」を押すと入ります）。今はAnkiとノートだけで出しています。</div>'}
-    <div class="cz-rank">${rows.map((r, i) => `<span class="n">${i + 1}</span>
-      <div><div><b>${esc(r.code)} ${esc(r.name)}</b>${prev ? chgMark(i + 1, pr[r.code], false) : ""} <small class="note">苦手${r.bad.toFixed(1)}・得意${r.good.toFixed(1)}（傾き${f1(r.tilt)}${r.tilt > 0.05 ? "・苦手寄り" : r.tilt < -0.05 ? "・得意寄り" : ""}）</small></div>
+    <div class="why">あなたの平均（QB ${pct(avg.qb)}・Anki ${pct(avg.anki)}・ノートの解き直し ${pct(avg.re)}）と比べた正答率の差に、解いた量の重み（たくさん解いた科目ほど強く。4倍解いて2倍）をかけて並べています。傾き＋＝苦手寄り。上ほど優先。</div>
+    ${prioHead(P)}
+    <div class="cz-rank">${P.practice.map((r, i) => `<span class="n">${i + 1}</span>
+      <div><div><b>${esc(r.code)} ${esc(r.name)}</b>${P.prevDay ? chgMark(i + 1, r.prev, false) : ""} <small class="note">苦手${r.bad.toFixed(1)}・得意${r.good.toFixed(1)}（傾き${f1(r.tilt)}${r.tilt > 0.05 ? "・苦手寄り" : r.tilt < -0.05 ? "・得意寄り" : ""}）</small></div>
         <div class="tilt"><span class="tb" style="width:${Math.min(50, Math.abs(r.tilt) * 5)}%;${r.tilt >= 0 ? "left:50%;background:var(--miss)" : `right:50%;background:var(--ok)`}"></span></div>
         <small class="note">${esc([src(r, "qb", "QB", "問"), src(r, "anki", "Anki", "回"), src(r, "re", "ノートの解き直し", "回")].filter(Boolean).join("・") || "まだ記録がありません")}</small></div>
       <span></span>`).join("")}</div></div>`;
 }
-// ---- 科目の優先順位（国試ver。2026-12-10〜）：問題演習の傾きに、過去10年の国試の出題の多さを踏まえる ----
-//   出題の重み＝√(その科目の10年の出題数 ÷ 全科目の平均の出題数)（PCが数える coach.subjFreq。平均どおりで1.0）
-//   国試の優先度＝傾き×出題の重み（苦手寄りのとき：よく出るほど上へ）／傾き÷出題の重み（得意寄りのとき：よく出るほど真ん中へ＝後回しにしすぎない）
-function coachPrioExam(all) {
-  const fq = (coach && coach.subjFreq) || null;
-  // 古いメニューのデータ（出題数が入る前）のときは、欄だけ出して同期を促す（隠すと「出ていない」と分かりにくいため）
-  if (!fq) return `<h3 class="cz-h">科目の優先順位（国試ver）</h3><div class="cz-unit"><div class="why">この端末のメニューのデータが古いため、まだ出せません。上の「同期する」を押すと出ます。</div></div>`;
-  const base = prioStats(all), prac = Object.fromEntries(base.map((r, i) => [r.code, i + 1]));
-  const vals = QB_SUBJECT_ORDER.map(c => fq[c] || 0), avgF = vals.reduce((a, b) => a + b, 0) / (vals.length || 1) || 1;
-  const rows = base.map(r => { const w = Math.sqrt(Math.max(fq[r.code] || 0, 0.5) / avgF);
-    return { ...r, freq: fq[r.code] || 0, w, score: r.tilt > 0 ? r.tilt * w : r.tilt / w }; }).sort((a, b) => b.score - a.score);
+function coachPrioExam() {
+  const P = coach && coach.prio;
+  if (!P) return "";
   const f1 = v => (v > 0 ? "+" : "") + v.toFixed(1);
   return `<h3 class="cz-h">科目の優先順位（国試ver）</h3><div class="cz-unit">
-    <div class="why">上の「問題演習」の傾きに、過去10年の国試でのよく出る度合い（出題の重み）を踏まえた順位です。苦手寄りの科目は、よく出るほど上に。得意寄りの科目でも、よく出るなら後回しにしすぎないよう真ん中寄りに。↑↓は「問題演習」の順位との違い。</div>
-    <div class="cz-rank">${rows.map((r, i) => `<span class="n">${i + 1}</span>
-      <div><div><b>${esc(r.code)} ${esc(r.name)}</b>${chgMark(i + 1, prac[r.code], false)} <small class="note">国試の優先度${f1(r.score)}（演習の傾き${f1(r.tilt)}${r.tilt > 0 ? " × " : " ÷ "}出題の重み${r.w.toFixed(2)}・10年で${r.freq}問）</small></div>
+    <div class="why">上の「問題演習」の傾きに、過去10年の国試でのよく出る度合い（出題の重み）を踏まえた順位です。苦手寄りの科目は、よく出るほど上に。得意寄りの科目でも、よく出るなら後回しにしすぎないよう真ん中寄りに。</div>
+    ${prioHead(P)}
+    <div class="cz-rank">${P.exam.map((r, i) => `<span class="n">${i + 1}</span>
+      <div><div><b>${esc(r.code)} ${esc(r.name)}</b>${P.prevDay ? chgMark(i + 1, r.prev, false) : ""} <small class="note">国試の優先度${f1(r.score)}（演習の傾き${f1(r.tilt)}${r.tilt > 0 ? " × " : " ÷ "}出題の重み${r.w.toFixed(2)}・10年で${r.freq}問）</small></div>
         <div class="tilt"><span class="tb" style="width:${Math.min(50, Math.abs(r.score) * 5)}%;${r.score >= 0 ? "left:50%;background:var(--miss)" : `right:50%;background:var(--ok)`}"></span></div></div>
       <span></span>`).join("")}</div></div>`;
-}
-let prioPending = false;
-// 「演習完了」の進み具合（ボタンの下に出す）：catchup＝QBから読み込み中／sync＝同期中／done＝並べ直した／error＝失敗
-let prioState = { phase: "", since: 0, at: 0, msg: "" }, prioTimer = null;
-const prioBusy = () => prioState.phase === "catchup" || prioState.phase === "sync";
-function prioStatusHtml() {
-  const t = prioState, sec = Math.max(0, Math.round((Date.now() - t.since) / 1000)), el = `${Math.floor(sec / 60)}分${String(sec % 60).padStart(2, "0")}秒`;
-  const hm = ts => new Date(ts).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
-  return t.phase === "catchup" ? `<span class="spin"></span> QBから○△×を読み込み中…（${el}経過。初回は科目を調べるので2〜3分）`
-    : t.phase === "sync" ? `<span class="spin"></span> 同期して並べ直し中…（${el}経過）`
-    : t.phase === "done" ? `✓ ${hm(t.at)} に読み込んで並べ直しました${t.msg ? "（" + esc(t.msg) + "）" : ""}`
-    : t.phase === "error" ? `<span class="pend">読み込めませんでした：${esc(t.msg)}</span>` : "";
-}
-function prioSet(phase, msg = "") {
-  prioState = { ...prioState, phase, msg, ...(phase === "catchup" || (phase === "sync" && !prioBusy()) ? { since: Date.now() } : {}), ...(phase === "done" ? { at: Date.now() } : {}) };
-  const st = $("prioStatus"), b = $("prioDone");
-  if (st) st.innerHTML = prioStatusHtml();
-  if (b) { b.disabled = prioBusy(); b.textContent = prioBusy() ? "読み込み中…" : "演習完了（記録を読み込んで並べ直す）"; }
-  clearInterval(prioTimer);
-  if (prioBusy()) prioTimer = setInterval(() => { const x = $("prioStatus"); if (x) x.innerHTML = prioStatusHtml(); }, 1000);
-}
-async function prioDone() {
-  if (prioBusy()) return;
-  const before = prioStats(view().all).map(r => r.code);
-  lsSet("qb_prio_prev", { at: Date.now(), order: before });
-  if (ext) { // PC：QBから読み込み（○・◎も含む全解答の最後の判定）→ 終わったら同期して並べ直す
-    prioPending = true; prioSet("catchup"); $("catchupBtn").click();
-  } else if (gh.token) {
-    prioSet("sync"); await syncAll();
-    prioSet(gh.syncError ? "error" : "done", gh.syncError || "iPadのQBで解いた分は、PCで読み込むと入ります");
-  } else { render(); prioSet("done"); }
 }
 // メニューの単元の問題を解く（臨時の演習。復習の予定には反映しない）。克服していない問題だけ。全部克服なら全部
 function startUnit(key) {
@@ -1190,12 +1105,6 @@ window.addEventListener("message", e => {
         : m.pending ? "QBの新しい解答は、もうPCに入っています（PCで解いた分）。「同期する」を押すと、この画面に出ます"
         : "QBに新しい解答はありませんでした", 8000);
       lastCatchupDone = 0;
-      // 「演習完了」から：読み込みが終わったら同期して、科目の優先順位を並べ直す
-      if (prioPending) {
-        prioPending = false;
-        if (c.error) prioSet("error", c.error);
-        else { prioSet("sync"); syncAll().then(() => prioSet(gh.syncError ? "error" : "done", gh.syncError || (c.hist ? `QBの解答 ${c.hist}問` + (c.subjLeft ? `・科目がまだの問題 ${c.subjLeft}問（もう一度押すと続きを調べます）` : "") : ""))); }
-      }
     }
     onExtStatus(c, m.gh || {}, m.pending);
   } else if (m.type === "done") {
@@ -1264,7 +1173,6 @@ function openToggleLabel() { const g = grpEls(); $("openToggle").hidden = g.leng
 $("openToggle").onclick = () => { const g = grpEls(), open = g.some(x => !x.open); g.forEach(x => { x.open = open; }); setTimeout(openToggleLabel); };
 // メニューのボタン（単元を解く・総復習のタブへ）
 $("list").addEventListener("click", e => {
-  if (e.target.closest("#prioDone")) { prioDone(); return; }
   const rr = e.target.closest("[data-rbref]");
   if (rr) { rbShow({ label: "苦手キーワード", text: "🔑" + rr.dataset.kwname, choices: [], answer: "", kw: [] }, rr.dataset.rbref); return; }
   const b = e.target.closest("[data-coach],[data-goto],[data-coachkw]");
