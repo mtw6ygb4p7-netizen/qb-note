@@ -530,7 +530,8 @@ function coachPrio(all) {
   const pct = v => v == null ? "-" : Math.round(v * 100) + "%";
   return `<h3 class="cz-h">科目の優先順位（参考）</h3><div class="cz-unit">
     <div class="why">あなたの平均（QB ${pct(avg.qb)}・Anki ${pct(avg.anki)}・ノートの解き直し ${pct(avg.re)}）どおりならできる数と比べて、何回多く（少なく）できたかで並べています。たくさん解いて差がある科目ほど大きく効きます。傾き＋＝苦手寄り。上ほど優先。QBの科目別で解き終わったら「演習完了」を押すと、○△×を読み込んで並べ直します。</div>
-    <button class="go" id="prioDone" style="margin:8px 0">演習完了（記録を読み込んで並べ直す）</button>
+    <button class="go" id="prioDone" style="margin:8px 0"${prioBusy() ? " disabled" : ""}>${prioBusy() ? "読み込み中…" : "演習完了（記録を読み込んで並べ直す）"}</button>
+    <div id="prioStatus" class="prio-st">${prioStatusHtml()}</div>
     ${prev ? `<span class="note">↑↓は ${esc(new Date(prev.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))} の「演習完了」の前との比較</span>` : ""}
     ${hasQb ? "" : '<div class="note">QBの解答の記録はまだありません（PCの拡張機能を新しくして「QBからデータを読み込む」を押すと入ります）。今はAnkiとノートだけで出しています。</div>'}
     <div class="cz-rank">${rows.map((r, i) => `<span class="n">${i + 1}</span>
@@ -540,13 +541,35 @@ function coachPrio(all) {
       <span></span>`).join("")}</div></div>`;
 }
 let prioPending = false;
+// 「演習完了」の進み具合（ボタンの下に出す）：catchup＝QBから読み込み中／sync＝同期中／done＝並べ直した／error＝失敗
+let prioState = { phase: "", since: 0, at: 0, msg: "" }, prioTimer = null;
+const prioBusy = () => prioState.phase === "catchup" || prioState.phase === "sync";
+function prioStatusHtml() {
+  const t = prioState, sec = Math.max(0, Math.round((Date.now() - t.since) / 1000)), el = `${Math.floor(sec / 60)}分${String(sec % 60).padStart(2, "0")}秒`;
+  const hm = ts => new Date(ts).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+  return t.phase === "catchup" ? `<span class="spin"></span> QBから○△×を読み込み中…（${el}経過。初回は科目を調べるので2〜3分）`
+    : t.phase === "sync" ? `<span class="spin"></span> 同期して並べ直し中…（${el}経過）`
+    : t.phase === "done" ? `✓ ${hm(t.at)} に読み込んで並べ直しました${t.msg ? "（" + esc(t.msg) + "）" : ""}`
+    : t.phase === "error" ? `<span class="pend">読み込めませんでした：${esc(t.msg)}</span>` : "";
+}
+function prioSet(phase, msg = "") {
+  prioState = { ...prioState, phase, msg, ...(phase === "catchup" || (phase === "sync" && !prioBusy()) ? { since: Date.now() } : {}), ...(phase === "done" ? { at: Date.now() } : {}) };
+  const st = $("prioStatus"), b = $("prioDone");
+  if (st) st.innerHTML = prioStatusHtml();
+  if (b) { b.disabled = prioBusy(); b.textContent = prioBusy() ? "読み込み中…" : "演習完了（記録を読み込んで並べ直す）"; }
+  clearInterval(prioTimer);
+  if (prioBusy()) prioTimer = setInterval(() => { const x = $("prioStatus"); if (x) x.innerHTML = prioStatusHtml(); }, 1000);
+}
 async function prioDone() {
+  if (prioBusy()) return;
   const before = prioStats(view().all).map(r => r.code);
   lsSet("qb_prio_prev", { at: Date.now(), order: before });
   if (ext) { // PC：QBから読み込み（○・◎も含む全解答の最後の判定）→ 終わったら同期して並べ直す
-    prioPending = true; $("catchupBtn").click(); toast("QBから○△×を読み込んでいます（1〜2分）。終わると同期して並べ直します", 6000);
-  } else if (gh.token) { await syncAll(); toast("同期して並べ直しました（iPadのQBで解いた分は、PCで「QBからデータを読み込む」を押すと入ります）", 7000); }
-  else { render(); toast("並べ直しました"); }
+    prioPending = true; prioSet("catchup"); $("catchupBtn").click();
+  } else if (gh.token) {
+    prioSet("sync"); await syncAll();
+    prioSet(gh.syncError ? "error" : "done", gh.syncError || "iPadのQBで解いた分は、PCで読み込むと入ります");
+  } else { render(); prioSet("done"); }
 }
 // メニューの単元の問題を解く（臨時の演習。復習の予定には反映しない）。克服していない問題だけ。全部克服なら全部
 function startUnit(key) {
@@ -1171,7 +1194,11 @@ window.addEventListener("message", e => {
         : "QBに新しい解答はありませんでした", 8000);
       lastCatchupDone = 0;
       // 「演習完了」から：読み込みが終わったら同期して、科目の優先順位を並べ直す
-      if (prioPending) { prioPending = false; if (!c.error) syncAll().then(() => toast("○△×を読み込んで、科目の優先順位を並べ直しました", 6000)); }
+      if (prioPending) {
+        prioPending = false;
+        if (c.error) prioSet("error", c.error);
+        else { prioSet("sync"); syncAll().then(() => prioSet(gh.syncError ? "error" : "done", gh.syncError || (c.hist ? `QBの解答 ${c.hist}問` + (c.subjLeft ? `・科目がまだの問題 ${c.subjLeft}問（もう一度押すと続きを調べます）` : "") : ""))); }
+      }
     }
     onExtStatus(c, m.gh || {}, m.pending);
   } else if (m.type === "done") {
