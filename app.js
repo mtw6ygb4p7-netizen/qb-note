@@ -468,14 +468,15 @@ function subjChanges(ch) {
   const L = [...ch.subjUp.map(x => `<span class="chg up">苦手度が上がった</span> ${esc(x.subject)} +${x.d}`), ...ch.subjDown.map(x => `<span class="chg down">苦手度が下がった</span> ${esc(x.subject)} ${x.d}`)];
   return `<div class="cz-chg"><b>前回（${esc(ch.since.slice(5).replace("-", "/"))}）からの変化</b>${L.length ? L.map(x => `<div>${x}</div>`).join("") : '<div class="note">大きな変化はありません</div>'}</div>`;
 }
-// ---- 科目の優先順位（参考。2026-12-10〜。式は「回数の差」：2026-12-10 ユーザーと決定。標準偏差は使わない）----
-// QBの科目別26科目ごとに、材料ごとの「できた数」と「自分の平均どおりならできる数」の差で比べる。たくさん解いて差がある科目ほど大きく効く。
+// ---- 科目の優先順位（参考。2026-12-10〜。式は案C「正答率の差×量の重み」：2026-12-10 ユーザーと決定。標準偏差は使わない）----
+// QBの科目別26科目ごとに、材料ごとの「自分の平均と比べた正答率の差」に、解いた量の重み（√）をかけて比べる。
+// 母数で割るので「何回中か」で悪さが変わり、√(量)で、たくさん解いた科目ほど強く効く（4倍解いても2倍まで）。
 //   材料 s と数（科目 k ごと。どれも n＝解いた数、x＝できた数）：
 //     QB  ：QBで解いた問題（拡張機能が残す全解答の最後の判定 data.qbHist。科目は data.qbSubj／coach.examSubj）、できた＝○・◎
 //     Anki：【国試1】のカードを解いた日ごとの最初の答え（PCが数える coach.ankiSubj）、できた＝もう一度以外
 //     ノート：間違えた問題ノートで、最初に×・△にしたあとの解き直し、できた＝○・◎
 //   平均 p_s＝全科目の x の合計÷n の合計。1科目あたりの量 m_s＝全科目の n の合計÷26
-//   差 e＝(x − n×p_s) ÷ m_s × 100（材料によって数の桁が違うので、平均的な1科目の量でそろえる）
+//   差 e＝(x÷n − p_s) × 100 × √(n ÷ m_s)（正答率の差［ポイント］×量の重み。量の重みは平均的な1科目の量で1.0）
 //   得意指数＝Σ w×max(0, e)、苦手指数＝Σ w×max(0, −e)（w：QB 0.5・Anki 0.2・ノート 0.3）
 //   傾き＝苦手指数−得意指数。大きい順に並べる（同じなら苦手指数の大きい順）
 // 「演習完了」：PCではQBから読み込み→同期してから並べ直す。iPad・iPhoneでは同期してから並べ直す。押す前の順位と比べて↑↓を出す。
@@ -514,7 +515,7 @@ function prioStats(all) {
       const [n, x] = s[k];
       rate[k] = n ? Math.round(x / n * 100) : null;
       expect[k] = n && avg[k] != null ? n * avg[k] : 0;
-      e[k] = n && per[k] ? (x - expect[k]) / per[k] * 100 : 0;
+      e[k] = n && per[k] && avg[k] != null ? (x / n - avg[k]) * 100 * Math.sqrt(n / per[k]) : 0;
       good += PRIO[k] * Math.max(0, e[k]); bad += PRIO[k] * Math.max(0, -e[k]);
     }
     return { code, name: QB_SUBJECTS[code], n: s, e, rate, good, bad, tilt: bad - good, avg, per };
@@ -529,7 +530,7 @@ function coachPrio(all) {
   const src = (r, k, label, unit) => r.n[k][0] ? `${label} ${r.rate[k]}%（${r.n[k][0]}${unit}・差${f1(r.e[k])}）` : "";
   const pct = v => v == null ? "-" : Math.round(v * 100) + "%";
   return `<h3 class="cz-h">科目の優先順位（参考）</h3><div class="cz-unit">
-    <div class="why">あなたの平均（QB ${pct(avg.qb)}・Anki ${pct(avg.anki)}・ノートの解き直し ${pct(avg.re)}）どおりならできる数と比べて、何回多く（少なく）できたかで並べています。たくさん解いて差がある科目ほど大きく効きます。傾き＋＝苦手寄り。上ほど優先。QBの科目別で解き終わったら「演習完了」を押すと、○△×を読み込んで並べ直します。</div>
+    <div class="why">あなたの平均（QB ${pct(avg.qb)}・Anki ${pct(avg.anki)}・ノートの解き直し ${pct(avg.re)}）と比べた正答率の差に、解いた量の重み（たくさん解いた科目ほど強く。4倍解いて2倍）をかけて並べています。傾き＋＝苦手寄り。上ほど優先。QBの科目別で解き終わったら「演習完了」を押すと、○△×を読み込んで並べ直します。</div>
     <button class="go" id="prioDone" style="margin:8px 0"${prioBusy() ? " disabled" : ""}>${prioBusy() ? "読み込み中…" : "演習完了（記録を読み込んで並べ直す）"}</button>
     <div id="prioStatus" class="prio-st">${prioStatusHtml()}</div>
     ${prev ? `<span class="note">↑↓は ${esc(new Date(prev.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))} の「演習完了」の前との比較</span>` : ""}
