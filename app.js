@@ -523,7 +523,8 @@ function coachPrio(all) {
 //   国試の優先度＝傾き×出題の重み（苦手寄りのとき：よく出るほど上へ）／傾き÷出題の重み（得意寄りのとき：よく出るほど真ん中へ＝後回しにしすぎない）
 function coachPrioExam(all) {
   const fq = (coach && coach.subjFreq) || null;
-  if (!fq) return "";
+  // 古いメニューのデータ（出題数が入る前）のときは、欄だけ出して同期を促す（隠すと「出ていない」と分かりにくいため）
+  if (!fq) return `<h3 class="cz-h">科目の優先順位（国試ver）</h3><div class="cz-unit"><div class="why">この端末のメニューのデータが古いため、まだ出せません。上の「同期する」を押すと出ます。</div></div>`;
   const base = prioStats(all), prac = Object.fromEntries(base.map((r, i) => [r.code, i + 1]));
   const vals = QB_SUBJECT_ORDER.map(c => fq[c] || 0), avgF = vals.reduce((a, b) => a + b, 0) / (vals.length || 1) || 1;
   const rows = base.map(r => { const w = Math.sqrt(Math.max(fq[r.code] || 0, 0.5) / avgF);
