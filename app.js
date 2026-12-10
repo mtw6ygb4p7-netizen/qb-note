@@ -393,10 +393,8 @@ function coachUnit(U, i, byId) {
 function coachView(all) {
   if (!coach) return `<div class="empty"><b>メニューはまだありません</b>PCのClaudeに「今日何やる？」と頼むと作られます。そのあと「同期する」を押してください。</div>`;
   const byId = new Map(all.map(r => [r.it.id, r]));
-  const leftOf = U => unitRows(all, new Set(U.ids || [])).left.length;
   const due = all.filter(r => r.d.inToday), dueLeft = due.filter(r => !r.d.doneToday).length;
   const old = QB.diffDays(today(), QB.dayKey(coach.builtAt));
-  const top = Math.max(1, ...(coach.ranking || []).map(U => U.score)), stop = Math.max(1, ...(coach.subjects || []).map(x => x.score));
   return `<div class="cz-head"><div><span class="left">あと${daysLeft()}日</span>　国試 ${esc(coach.examDate)}（仮の日付）</div>
     <div>今の時期：<span class="ph">${esc(coach.phase.name)}</span>　${esc(coach.phase.msg)}</div>
     <div class="note">${new Date(coach.builtAt).toLocaleString("ja-JP")} にPCで作成${old > 0 ? `（${old}日前。PCのClaudeに「今日何やる？」で新しくなります）` : ""}</div></div>
@@ -404,17 +402,12 @@ function coachView(all) {
     <div class="cz-unit"><div>${dueLeft ? `今日の総復習 <b>残り${dueLeft}問</b>（済み${due.length - dueLeft}）` : "今日の総復習は終わりました"}</div>
     ${dueLeft ? '<button class="go" data-goto="due">総復習のタブへ</button>' : ""}</div>
     ${coachPrio(all)}
+    ${coachPrioExam(all)}
     <h3 class="cz-h">2. 今日の重点単元</h3>
     ${(coach.focus || []).map((U, i) => coachUnit(U, i + 1, byId)).join("")}
     ${(coach.untouched || []).length ? `<h3 class="cz-h">3. よく出るのにノートに記録の無い単元</h3><div class="cz-unit"><div class="why">解いたことがあるか確認。不安ならRBを読んでQBの科目別で解く</div>
       ${coach.untouched.map(U => `<div>・${esc(U.subject)} ＞ <b>${esc(U.mid)}</b>（10年で${U.freq}問・RB ${esc(U.rbRange)}）</div>`).join("")}</div>` : ""}
     ${coachKw(all)}
-    <h3 class="cz-h">苦手ランキング</h3>
-    <div class="cz-unit"><div class="cz-rank">${(coach.ranking || []).map((U, i) => `<span class="n">${i + 1}</span>
-      <div><div>${esc(U.mid)}${chgMark(i + 1, U.prev, !!coach.changes)} <small class="note">${esc(U.subject)}・${U.n}問・10年で${U.freq}問</small></div><div class="cz-bar" style="width:${Math.round(U.score / top * 100)}%"></div></div>
-      ${(n => n ? `<button data-coach="${esc(U.key)}">解く（${n}）</button>` : '<span class="note">今日済み</span>')(leftOf(U))}`).join("")}</div>${rankChanges(coach.changes)}</div>
-    <h3 class="cz-h">科目ごとの苦手度</h3>
-    <div class="cz-unit"><div class="cz-subj">${(coach.subjects || []).map((x, i) => `<span>${esc(x.subject)}${chgMark(i + 1, x.prev, !!coach.changes)}</span><div class="cz-bar" style="width:${Math.round(x.score / stop * 100)}%"></div><span class="n">${x.n}問</span><span>${coach.changes ? dMark(x.dScore) : ""}</span>`).join("")}</div>${subjChanges(coach.changes)}</div>
     <p class="note">RBのページ画像つきの「苦手まとめ」は、PCのClaudeに「（単元名）のまとめを作って」と頼むと作られます。</p>`;
 }
 // 苦手キーワードの一覧：端末の記録から数える（登録した直後から出る）。RBのページはPCが調べた分（coach.json の keywords）
@@ -452,22 +445,6 @@ function startKw(k) {
 // 前回からの変化（PCが作るときに、前の日までで最後に作ったランキングと比べる）。↑＝苦手が強まった／↓＝弱まった
 const chgMark = (now, prev, isNew) => prev == null ? (isNew ? '<span class="chg new">新</span>' : "")
   : prev > now ? `<span class="chg up" title="前回${prev}位">↑${prev - now}</span>` : prev < now ? `<span class="chg down" title="前回${prev}位">↓${now - prev}</span>` : "";
-const dMark = d => d == null ? "" : d >= 0.1 ? `<span class="chg up">+${d}</span>` : d <= -0.1 ? `<span class="chg down">${d}</span>` : '<span class="chg">±0</span>';
-function rankChanges(ch) {
-  if (!ch) return `<div class="cz-chg note">比べる前回の記録が無いので、変化は次回（毎朝4時の更新）から出ます（計算のしかたを変えた日も比べません）。</div>`;
-  const L = [], j = a => a.join("、");
-  if (ch.up.length) L.push(`<span class="chg up">苦手が強まった</span> ${esc(j(ch.up.map(x => `${x.mid}（${x.from}→${x.to}位）`)))}`);
-  if (ch.new.length) L.push(`<span class="chg new">新しく上位に</span> ${esc(j(ch.new.map(x => `${x.mid}（${x.to}位）`)))}`);
-  if (ch.down.length) L.push(`<span class="chg down">苦手が弱まった</span> ${esc(j(ch.down.map(x => `${x.mid}（${x.from}→${x.to}位）`)))}`);
-  if (ch.out.length) L.push(`<span class="chg down">上位から外れた</span> ${esc(j(ch.out.map(x => `${x.mid}（${x.from}位→${x.to ? x.to + "位" : "圏外"}）`)))}`);
-  if (ch.better.length) L.push(`<span class="chg down">苦手度が大きく下がった</span> ${esc(j(ch.better.map(x => `${x.mid} ${x.d}`)))}`);
-  return `<div class="cz-chg"><b>前回（${esc(ch.since.slice(5).replace("-", "/"))}）からの変化</b>${L.length ? L.map(x => `<div>${x}</div>`).join("") : '<div class="note">大きな変化はありません</div>'}</div>`;
-}
-function subjChanges(ch) {
-  if (!ch) return "";
-  const L = [...ch.subjUp.map(x => `<span class="chg up">苦手度が上がった</span> ${esc(x.subject)} +${x.d}`), ...ch.subjDown.map(x => `<span class="chg down">苦手度が下がった</span> ${esc(x.subject)} ${x.d}`)];
-  return `<div class="cz-chg"><b>前回（${esc(ch.since.slice(5).replace("-", "/"))}）からの変化</b>${L.length ? L.map(x => `<div>${x}</div>`).join("") : '<div class="note">大きな変化はありません</div>'}</div>`;
-}
 // ---- 科目の優先順位（参考。2026-12-10〜。式は案C「正答率の差×量の重み」：2026-12-10 ユーザーと決定。標準偏差は使わない）----
 // QBの科目別26科目ごとに、材料ごとの「自分の平均と比べた正答率の差」に、解いた量の重み（√）をかけて比べる。
 // 母数で割るので「何回中か」で悪さが変わり、√(量)で、たくさん解いた科目ほど強く効く（4倍解いても2倍まで）。
@@ -529,7 +506,7 @@ function coachPrio(all) {
   const f1 = v => (v > 0 ? "+" : "") + v.toFixed(1);
   const src = (r, k, label, unit) => r.n[k][0] ? `${label} ${r.rate[k]}%（${r.n[k][0]}${unit}・差${f1(r.e[k])}）` : "";
   const pct = v => v == null ? "-" : Math.round(v * 100) + "%";
-  return `<h3 class="cz-h">科目の優先順位（参考）</h3><div class="cz-unit">
+  return `<h3 class="cz-h">科目の優先順位（問題演習）</h3><div class="cz-unit">
     <div class="why">あなたの平均（QB ${pct(avg.qb)}・Anki ${pct(avg.anki)}・ノートの解き直し ${pct(avg.re)}）と比べた正答率の差に、解いた量の重み（たくさん解いた科目ほど強く。4倍解いて2倍）をかけて並べています。傾き＋＝苦手寄り。上ほど優先。QBの科目別で解き終わったら「演習完了」を押すと、○△×を読み込んで並べ直します。</div>
     <button class="go" id="prioDone" style="margin:8px 0"${prioBusy() ? " disabled" : ""}>${prioBusy() ? "読み込み中…" : "演習完了（記録を読み込んで並べ直す）"}</button>
     <div id="prioStatus" class="prio-st">${prioStatusHtml()}</div>
@@ -539,6 +516,24 @@ function coachPrio(all) {
       <div><div><b>${esc(r.code)} ${esc(r.name)}</b>${prev ? chgMark(i + 1, pr[r.code], false) : ""} <small class="note">苦手${r.bad.toFixed(1)}・得意${r.good.toFixed(1)}（傾き${f1(r.tilt)}${r.tilt > 0.05 ? "・苦手寄り" : r.tilt < -0.05 ? "・得意寄り" : ""}）</small></div>
         <div class="tilt"><span class="tb" style="width:${Math.min(50, Math.abs(r.tilt) * 5)}%;${r.tilt >= 0 ? "left:50%;background:var(--miss)" : `right:50%;background:var(--ok)`}"></span></div>
         <small class="note">${esc([src(r, "qb", "QB", "問"), src(r, "anki", "Anki", "回"), src(r, "re", "ノートの解き直し", "回")].filter(Boolean).join("・") || "まだ記録がありません")}</small></div>
+      <span></span>`).join("")}</div></div>`;
+}
+// ---- 科目の優先順位（国試ver。2026-12-10〜）：問題演習の傾きに、過去10年の国試の出題の多さを踏まえる ----
+//   出題の重み＝√(その科目の10年の出題数 ÷ 全科目の平均の出題数)（PCが数える coach.subjFreq。平均どおりで1.0）
+//   国試の優先度＝傾き×出題の重み（苦手寄りのとき：よく出るほど上へ）／傾き÷出題の重み（得意寄りのとき：よく出るほど真ん中へ＝後回しにしすぎない）
+function coachPrioExam(all) {
+  const fq = (coach && coach.subjFreq) || null;
+  if (!fq) return "";
+  const base = prioStats(all), prac = Object.fromEntries(base.map((r, i) => [r.code, i + 1]));
+  const vals = QB_SUBJECT_ORDER.map(c => fq[c] || 0), avgF = vals.reduce((a, b) => a + b, 0) / (vals.length || 1) || 1;
+  const rows = base.map(r => { const w = Math.sqrt(Math.max(fq[r.code] || 0, 0.5) / avgF);
+    return { ...r, freq: fq[r.code] || 0, w, score: r.tilt > 0 ? r.tilt * w : r.tilt / w }; }).sort((a, b) => b.score - a.score);
+  const f1 = v => (v > 0 ? "+" : "") + v.toFixed(1);
+  return `<h3 class="cz-h">科目の優先順位（国試ver）</h3><div class="cz-unit">
+    <div class="why">上の「問題演習」の傾きに、過去10年の国試でのよく出る度合い（出題の重み）を踏まえた順位です。苦手寄りの科目は、よく出るほど上に。得意寄りの科目でも、よく出るなら後回しにしすぎないよう真ん中寄りに。↑↓は「問題演習」の順位との違い。</div>
+    <div class="cz-rank">${rows.map((r, i) => `<span class="n">${i + 1}</span>
+      <div><div><b>${esc(r.code)} ${esc(r.name)}</b>${chgMark(i + 1, prac[r.code], false)} <small class="note">国試の優先度${f1(r.score)}（演習の傾き${f1(r.tilt)}${r.tilt > 0 ? " × " : " ÷ "}出題の重み${r.w.toFixed(2)}・10年で${r.freq}問）</small></div>
+        <div class="tilt"><span class="tb" style="width:${Math.min(50, Math.abs(r.score) * 5)}%;${r.score >= 0 ? "left:50%;background:var(--miss)" : `right:50%;background:var(--ok)`}"></span></div></div>
       <span></span>`).join("")}</div></div>`;
 }
 let prioPending = false;
