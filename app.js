@@ -468,57 +468,60 @@ function subjChanges(ch) {
   const L = [...ch.subjUp.map(x => `<span class="chg up">苦手度が上がった</span> ${esc(x.subject)} +${x.d}`), ...ch.subjDown.map(x => `<span class="chg down">苦手度が下がった</span> ${esc(x.subject)} ${x.d}`)];
   return `<div class="cz-chg"><b>前回（${esc(ch.since.slice(5).replace("-", "/"))}）からの変化</b>${L.length ? L.map(x => `<div>${x}</div>`).join("") : '<div class="note">大きな変化はありません</div>'}</div>`;
 }
-// ---- 科目の優先順位（参考。2026-12-10〜）----
-// QBの科目別26科目ごとに、3つの正答率（どれも「問題・カードごとの最後の判定」で数える）から得意指数と苦手指数を出し、
-// 苦手に傾いている科目から並べる。
-//   QB      ：QBで解いた全問題の最後の判定（拡張機能が「QBからデータを読み込む」で残す data.qbHist。科目は data.qbSubj、
-//             科目別に無い問題はPCが問題文から推定した coach.examSubj）
-//   ノート  ：間違えた問題ノートの各問題の最後の判定（総復習・練習・QB）。科目は QB の記号、無ければ coach.rbmap のページの科目
-//   Anki    ：【国試1】のカードを解いた日ごとの最初の答え（もう一度＝×、それ以外＝○）。これまでの全部の日。PCが数える（coach.ankiSubj）
-// 正答率は 60% を5問分足して少ない数でぶれないようにし、QB 0.5・ノート 0.3・Anki 0.2 の重み（数が20に満たない分は軽く）で平均＝得意指数。
-// 苦手指数＝(100−得意指数)×0.6＋（その科目の苦手度÷いちばん高い科目の苦手度×100）×0.4。
-// 傾き＝（苦手指数−得意指数）の、全科目の真ん中からのずれ（＋＝自分の中で苦手寄り）。傾きの大きい順に並べる。
+// ---- 科目の優先順位（参考。2026-12-10〜、偏差値の形は2026-12-10〜）----
+// QBの科目別26科目を「率」だけで比べ、自分の科目の中での位置（偏差値：平均50・散らばり±10）にそろえて並べる。量（間違いの数）は使わない。
+//   得意の材料：正答率。QB（拡張機能が「QBからデータを読み込む」で残す全解答の最後の判定 data.qbHist。科目は data.qbSubj、
+//               科目別に無い問題はPCが問題文から推定した coach.examSubj）と、Anki（解いた日ごとの最初の答え。coach.ankiSubj）
+//   苦手の材料：再間違い率。間違えた問題ノートで、最初に×・△にしたあとの解き直しのうち、また×・△だった割合
+// 率は少ない数でぶれないよう、全科目の平均の答えを5問分足してならす。正答率は QB 0.7・Anki 0.3（数が20に満たない分は軽く）の重み付き平均。
+// 得意偏差値＝正答率の偏差値。苦手偏差値＝(100−得意偏差値)×0.6＋再間違い率の偏差値×0.4。傾き＝苦手偏差値−得意偏差値（＋＝苦手寄り）。
+// 数が少ない科目は、平均からのずれを数の分だけ小さくする（20に満たない分）。記録が無い材料は偏差値50。
 // 「演習完了」：PCではQBから読み込み→同期してから並べ直す。iPad・iPhoneでは同期してから並べ直す。押す前の順位と比べて↑↓を出す。
-const PRIO_W = { qb: 0.5, note: 0.3, anki: 0.2 };
+const PRIO_W = { qb: 0.7, anki: 0.3 };
 function subjOfItem(it) {
   if (QB_SUBJECTS[it.subjectCode]) return it.subjectCode;
   const p = ((coach && coach.rbmap) || {})[it.id];
   const c = p && p[0] ? p[0].split("-")[0] : "";
   return QB_SUBJECTS[c] ? c : "";
 }
+// 偏差値（平均50・散らばり±10）。rel：その科目の信頼度（0〜1）。値が無い科目は50
+function devScore(vals, rel) {
+  const xs = vals.filter(v => v != null), m = xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
+  const sd = Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length || 1)) || 1;
+  return vals.map((v, i) => v == null ? 50 : 50 + 10 * (v - m) / sd * rel[i]);
+}
 function prioStats(all) {
-  const S = {}, add = (code, src, ok) => { if (!QB_SUBJECTS[code]) return; const s = (S[code] = S[code] || { qb: [0, 0], note: [0, 0], anki: [0, 0] }); s[src][0]++; if (ok) s[src][1]++; };
+  const blank = () => ({ qb: [0, 0], anki: [0, 0], re: [0, 0] });
+  const S = Object.fromEntries(QB_SUBJECT_ORDER.map(c => [c, blank()]));
   const subj = data.qbSubj || {}, extra = (coach && coach.examSubj) || {};
   for (const [id, h] of Object.entries(data.qbHist || {})) {
-    const st = h[2]; if (!st) continue;
-    add((subj[id] && subj[id].c) || extra[id] || "", "qb", st >= 3);
+    const code = (subj[id] && subj[id].c) || extra[id] || "";
+    if (!S[code] || !h[2]) continue;
+    S[code].qb[0]++; if (h[2] >= 3) S[code].qb[1]++;
   }
-  for (const r of all) {
-    const last = r.d.attempts.filter(t => t.judge && t.judge !== "−").slice(-1)[0];
-    if (last) add(subjOfItem(r.it), "note", QB.isCorrect(last.judge));
+  for (const [code, a] of Object.entries((coach && coach.ankiSubj) || {})) if (S[code]) S[code].anki = [a.n, a.ok];
+  for (const r of all) { // 再間違い率：最初に×・△にしたあとの解き直し
+    const code = subjOfItem(r.it); if (!S[code]) continue;
+    const at = r.d.attempts.filter(t => t.judge && t.judge !== "−").sort((a, b) => a.at < b.at ? -1 : 1);
+    const f = at.findIndex(t => QB.isMiss(t.judge));
+    if (f < 0) continue;
+    for (const t of at.slice(f + 1)) { S[code].re[0]++; if (QB.isMiss(t.judge)) S[code].re[1]++; }
   }
-  for (const [code, a] of Object.entries((coach && coach.ankiSubj) || {})) { if (!QB_SUBJECTS[code]) continue; const s = (S[code] = S[code] || { qb: [0, 0], note: [0, 0], anki: [0, 0] }); s.anki = [a.n, a.ok]; }
-  const score = Object.fromEntries(((coach && coach.subjAll) ? Object.entries(coach.subjAll) : (coach && coach.subjects || []).map(x => [x.code, x.score])));
-  const top = Math.max(1, ...Object.values(score));
-  const out = QB_SUBJECT_ORDER.map(code => {
-    const s = S[code] || { qb: [0, 0], note: [0, 0], anki: [0, 0] };
+  // 全科目の平均（ならすときの「平均の答え」）
+  const pool = k => { let n = 0, x = 0; for (const c in S) { n += S[c][k][0]; x += S[c][k][1]; } return n ? x / n : 0.5; };
+  const P = { qb: pool("qb"), anki: pool("anki"), re: pool("re") };
+  const smooth = (k, [n, x]) => (x + P[k] * 5) / (n + 5);
+  const rows = QB_SUBJECT_ORDER.map(code => {
+    const s = S[code];
     let wsum = 0, g = 0;
-    const rates = {};
-    for (const src of ["qb", "note", "anki"]) {
-      const [n, ok] = s[src];
-      rates[src] = n ? Math.round(ok / n * 100) : null;
-      const w = PRIO_W[src] * Math.min(1, n / 20);
-      if (!w) continue;
-      g += w * (ok + 0.6 * 5) / (n + 5); wsum += w;
-    }
-    const good = wsum ? Math.round(g / wsum * 100) : 60;
-    const bad = Math.round((100 - good) * 0.6 + (score[code] || 0) / top * 100 * 0.4);
-    return { code, name: QB_SUBJECTS[code], good, bad, raw: bad - good, n: s, rates, known: wsum > 0 };
+    for (const k of ["qb", "anki"]) { const w = PRIO_W[k] * Math.min(1, s[k][0] / 20); if (w) { g += w * smooth(k, s[k]); wsum += w; } }
+    const raw = k => s[k][0] ? Math.round(s[k][1] / s[k][0] * 100) : null;
+    return { code, name: QB_SUBJECTS[code], n: s, good: wsum ? g / wsum : null, relG: Math.min(1, (s.qb[0] + s.anki[0]) / 20),
+      re: s.re[0] ? smooth("re", s.re) : null, relR: Math.min(1, s.re[0] / 20), rates: { qb: raw("qb"), anki: raw("anki"), re: raw("re") } };
   });
-  // 傾き＝（苦手指数−得意指数）を、全科目の真ん中からのずれにする（＋＝自分の中で苦手寄り、−＝得意寄り）
-  const mid = out.map(r => r.raw).sort((a, b) => a - b)[Math.floor(out.length / 2)];
-  for (const r of out) r.tilt = r.raw - mid;
-  return out.sort((a, b) => b.tilt - a.tilt || b.bad - a.bad);
+  const G = devScore(rows.map(r => r.good), rows.map(r => r.relG)), R = devScore(rows.map(r => r.re), rows.map(r => r.relR));
+  rows.forEach((r, i) => { r.goodDev = Math.round(G[i]); r.badDev = Math.round((100 - G[i]) * 0.6 + R[i] * 0.4); r.tilt = r.badDev - r.goodDev; });
+  return rows.sort((a, b) => b.tilt - a.tilt || b.badDev - a.badDev);
 }
 function coachPrio(all) {
   if (!coach) return "";
@@ -527,14 +530,14 @@ function coachPrio(all) {
   const hasQb = Object.keys(data.qbHist || {}).length;
   const src = (r, k, label, unit) => r.n[k][0] ? `${label} ${r.rates[k]}%（${r.n[k][0]}${unit}）` : "";
   return `<h3 class="cz-h">科目の優先順位（参考）</h3><div class="cz-unit">
-    <div class="why">得意指数と苦手指数のどちらに傾いているかで並べています（傾き＋＝あなたの科目の中で苦手寄り。上ほど優先）。QBの科目別で解き終わったら「演習完了」を押すと、○△×を読み込んで並べ直します。</div>
+    <div class="why">正答率（QB・Anki）と、ノートの再間違い率（解き直してもまた間違えた割合）を、あなたの科目の中での偏差値にそろえて比べています。傾き＋＝苦手寄り。上ほど優先。QBの科目別で解き終わったら「演習完了」を押すと、○△×を読み込んで並べ直します。</div>
     <button class="go" id="prioDone" style="margin:8px 0">演習完了（記録を読み込んで並べ直す）</button>
     ${prev ? `<span class="note">↑↓は ${esc(new Date(prev.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))} の「演習完了」の前との比較</span>` : ""}
-    ${hasQb ? "" : '<div class="note">QBの解答の記録はまだありません（PCの拡張機能を新しくして「QBからデータを読み込む」を押すと入ります）。今はノートとAnkiだけで出しています。</div>'}
+    ${hasQb ? "" : '<div class="note">QBの解答の記録はまだありません（PCの拡張機能を新しくして「QBからデータを読み込む」を押すと入ります）。今はAnkiの正答率とノートの再間違い率だけで出しています。</div>'}
     <div class="cz-rank">${rows.map((r, i) => `<span class="n">${i + 1}</span>
-      <div><div><b>${esc(r.code)} ${esc(r.name)}</b>${prev ? chgMark(i + 1, pr[r.code], false) : ""} <small class="note">苦手${r.bad}・得意${r.good}（傾き${r.tilt > 0 ? "+" : ""}${r.tilt}${r.tilt > 0 ? "・苦手寄り" : r.tilt < 0 ? "・得意寄り" : ""}）</small></div>
+      <div><div><b>${esc(r.code)} ${esc(r.name)}</b>${prev ? chgMark(i + 1, pr[r.code], false) : ""} <small class="note">苦手${r.badDev}・得意${r.goodDev}（傾き${r.tilt > 0 ? "+" : ""}${r.tilt}${r.tilt > 0 ? "・苦手寄り" : r.tilt < 0 ? "・得意寄り" : ""}）</small></div>
         <div class="tilt"><span class="tb" style="width:${Math.min(50, Math.abs(r.tilt) / 2)}%;${r.tilt >= 0 ? "left:50%;background:var(--miss)" : `right:50%;background:var(--ok)`}"></span></div>
-        <small class="note">${esc([src(r, "qb", "QB", "問"), src(r, "note", "ノート", "問"), src(r, "anki", "Anki", "回")].filter(Boolean).join("・") || "まだ記録がありません")}</small></div>
+        <small class="note">${esc([src(r, "qb", "QB", "問"), src(r, "anki", "Anki", "回"), r.n.re[0] ? `再間違い ${r.rates.re}%（解き直し${r.n.re[0]}回）` : ""].filter(Boolean).join("・") || "まだ記録がありません")}</small></div>
       <span></span>`).join("")}</div></div>`;
 }
 let prioPending = false;
