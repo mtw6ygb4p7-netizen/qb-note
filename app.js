@@ -403,12 +403,12 @@ function coachView(all) {
     <h3 class="cz-h">1. 総復習</h3>
     <div class="cz-unit"><div>${dueLeft ? `今日の総復習 <b>残り${dueLeft}問</b>（済み${due.length - dueLeft}）` : "今日の総復習は終わりました"}</div>
     ${dueLeft ? '<button class="go" data-goto="due">総復習のタブへ</button>' : ""}</div>
+    ${coachPrio(all)}
     <h3 class="cz-h">2. 今日の重点単元</h3>
     ${(coach.focus || []).map((U, i) => coachUnit(U, i + 1, byId)).join("")}
     ${(coach.untouched || []).length ? `<h3 class="cz-h">3. よく出るのにノートに記録の無い単元</h3><div class="cz-unit"><div class="why">解いたことがあるか確認。不安ならRBを読んでQBの科目別で解く</div>
       ${coach.untouched.map(U => `<div>・${esc(U.subject)} ＞ <b>${esc(U.mid)}</b>（10年で${U.freq}問・RB ${esc(U.rbRange)}）</div>`).join("")}</div>` : ""}
     ${coachKw(all)}
-    ${coachPrio(all)}
     <h3 class="cz-h">苦手ランキング</h3>
     <div class="cz-unit"><div class="cz-rank">${(coach.ranking || []).map((U, i) => `<span class="n">${i + 1}</span>
       <div><div>${esc(U.mid)}${chgMark(i + 1, U.prev, !!coach.changes)} <small class="note">${esc(U.subject)}・${U.n}問・10年で${U.freq}問</small></div><div class="cz-bar" style="width:${Math.round(U.score / top * 100)}%"></div></div>
