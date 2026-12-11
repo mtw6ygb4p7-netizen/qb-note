@@ -452,19 +452,20 @@ const chgMark = (now, prev, isNew) => prev == null ? (isNew ? '<span class="chg 
 function prioHead(P) {
   const hm = t => new Date(t).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const q = P.qb || {};
-  const qb = q.day === QB.dayKey(P.at) && q.readAt && !q.error ? `QBは ${hm(q.readAt)} に読み込み`
+  const qb = q.day === QB.dayKey(P.at) && q.readAt && !q.error ? `QBは ${hm(q.readAt)} に読み込み${q.manual ? "（手動）" : ""}`
     : `<span class="pend">QBは今朝読み込めませんでした${q.error ? "（" + esc(q.error) + "）" : ""}。前に読み込んだ記録で並べています</span>`;
-  return `<span class="note">${hm(P.at)} にPCで決めた順位（毎朝4時に自動で更新）・${qb}${P.prevDay ? `・↑↓は ${esc(P.prevDay.slice(5).replace("-", "/"))} との比較` : ""}${QB.dayKey(P.at) !== today() ? "・<b>今日の分はまだです</b>（「同期する」で届きます）" : ""}</span>`;
+  return `<span class="note">${hm(P.at)} にPCで決めた順位（毎朝4時に自動で更新。下のボタンで今すぐ読み込み直しも）・${qb}${P.prevDay ? `・↑↓は ${esc(P.prevDay.slice(5).replace("-", "/"))} との比較` : ""}${QB.dayKey(P.at) !== today() ? "・<b>今日の分はまだです</b>（「同期する」で届きます）" : ""}</span>`;
 }
 function coachPrio() {
   const P = coach && coach.prio;
-  if (!P) return `<h3 class="cz-h">科目の優先順位（問題演習）</h3><div class="cz-unit"><div class="why">この端末のメニューのデータが古いため、まだ出せません。上の「同期する」を押すと出ます。</div></div>`;
+  if (!P) return `<h3 class="cz-h">科目の優先順位（問題演習）</h3><div class="cz-unit"><div class="why">この端末のメニューのデータが古いため、まだ出せません。上の「同期する」を押すと出ます。</div>${prioBtn()}</div>`;
   const f1 = v => (v > 0 ? "+" : "") + v.toFixed(1), avg = P.avg || {};
   const pct = v => v == null ? "-" : v + "%";
   const src = (r, k, label, unit) => r.n[k] ? `${label} ${r.rate[k]}%（${r.n[k]}${unit}・差${f1(r.e[k])}）` : "";
   return `<h3 class="cz-h">科目の優先順位（問題演習）</h3><div class="cz-unit">
     <div class="why">あなたの平均（QB ${pct(avg.qb)}・Anki ${pct(avg.anki)}・ノートの解き直し ${pct(avg.re)}）と比べた正答率の差に、解いた量の重み（たくさん解いた科目ほど強く。4倍解いて2倍）をかけて並べています。傾き＋＝苦手寄り。上ほど優先。</div>
     ${prioHead(P)}
+    ${prioBtn()}
     <div class="cz-rank">${P.practice.map((r, i) => `<span class="n">${i + 1}</span>
       <div><div><b>${esc(r.code)} ${esc(r.name)}</b>${P.prevDay ? chgMark(i + 1, r.prev, false) : ""} <small class="note">苦手${r.bad.toFixed(1)}・得意${r.good.toFixed(1)}（傾き${f1(r.tilt)}${r.tilt > 0.05 ? "・苦手寄り" : r.tilt < -0.05 ? "・得意寄り" : ""}）</small></div>
         <div class="tilt"><span class="tb" style="width:${Math.min(50, Math.abs(r.tilt) * 5)}%;${r.tilt >= 0 ? "left:50%;background:var(--miss)" : `right:50%;background:var(--ok)`}"></span></div>
@@ -482,6 +483,44 @@ function coachPrioExam() {
       <div><div><b>${esc(r.code)} ${esc(r.name)}</b>${P.prevDay ? chgMark(i + 1, r.prev, false) : ""} <small class="note">国試の優先度${f1(r.score)}（演習の傾き${f1(r.tilt)}${r.tilt > 0 ? " × " : " ÷ "}出題の重み${r.w.toFixed(2)}・10年で${r.freq}問）</small></div>
         <div class="tilt"><span class="tb" style="width:${Math.min(50, Math.abs(r.score) * 5)}%;${r.score >= 0 ? "left:50%;background:var(--miss)" : `right:50%;background:var(--ok)`}"></span></div></div>
       <span></span>`).join("")}</div></div>`;
+}
+// ---- 科目の優先順位の手動の読み込み直し（2026-12-11〜。毎朝4時の自動はそのまま）。問題演習・国試verの2つをまとめて ----
+// PC（拡張機能あり）：QBから読み込む → 同期する → PCで並べ直す（coach.py build → push。拡張機能 → tools/coach_host.py）→ 同期して受け取る
+// iPad・iPhone：その場では並べ直せないので、「同期する」でPCが最後に決めた順位を受け取る
+let prioBusy = "";
+const prioBtn = () => `<button class="go" data-prio-refresh${prioBusy ? " disabled" : ""}>${prioBusy ? esc(prioBusy)
+  : ext ? "🔄 今すぐ読み込み直す（2つとも）" : "🔄 最新の順位を受け取る"}</button>
+  <div class="note">${ext ? "QBから読み込み → 同期 → PCで並べ直し（全部で2〜3分）" : "PCで決めた最新の順位を受け取ります（その場で並べ直すのはPCのEdgeから）"}</div>`;
+let catchupDone = null; // 読み込みの終わりを待っている（status で呼ぶ）
+function catchupWait() {
+  return new Promise(async ok => {
+    const t0 = Date.now();
+    extBusy = "catchup";
+    const end = c => { catchupDone = null; extBusy = ""; ok(c); };
+    catchupDone = c => { if (!c.running && c.finishedAt >= t0) end(c); };
+    setTimeout(() => { if (catchupDone) end({ error: "17分たっても終わりませんでした" }); }, 17 * 60 * 1000);
+    const r = await extRequest("catchup");
+    if (!r.ok && r.reason !== "実行中") end({ error: r.reason || "始められませんでした" }); // 実行中なら、その終わりを待つ
+  });
+}
+async function prioRefresh() {
+  if (prioBusy || !ghReady()) return;
+  if (extBusy) { toast("QBからの読み込み中です。終わってから押してください"); return; }
+  const set = t => { prioBusy = t; if (!inPractice()) render(); };
+  try {
+    if (!ext) { set("受け取り中…"); await syncAll(); return; }
+    set("QBから読み込み中…（1〜2分）");
+    const c = await catchupWait();
+    if (c.error) toast("QBから読み込めませんでした（" + c.error + "）。前に読み込んだ記録で並べ直します", 8000);
+    set("同期中…（記録を送っています）");
+    if (!(await syncAll(true))) return;
+    set("PCで並べ直し中…（数十秒）");
+    const r = await extRequest("coachRun", {}, 20 * 60 * 1000);
+    if (!r.ok) { toast("並べ直せませんでした：" + (r.error || ""), 10000); return; }
+    set("新しい順位を受け取り中…");
+    if (!(await syncAll(true))) return;
+    toast("科目の優先順位（問題演習・国試ver）を読み込み直しました", 6000);
+  } finally { set(""); }
 }
 // メニューの単元の問題を解く（臨時の演習。復習の予定には反映しない）。克服していない問題だけ。全部克服なら全部
 function startUnit(key) {
@@ -1027,9 +1066,9 @@ async function receiveAll() {
   if (imgs) await kvSet({ images });
   return { got, imgs };
 }
-async function syncAll() {
-  if (!ghReady()) return;
-  if (extBusy) { toast("QBからの読み込み中です。終わってから同期してください"); return; }
+async function syncAll(quiet = false) { // うまくいったら true（quiet：科目の優先順位の読み込み直しの途中。「同期しました」を出さない）
+  if (!ghReady()) return false;
+  if (extBusy) { toast("QBからの読み込み中です。終わってから同期してください"); return false; }
   $("syncBtn").disabled = true;
   if (ext) $("catchupBtn").disabled = true;
   try {
@@ -1054,7 +1093,7 @@ async function syncAll() {
     if (cut) parts.push(had && !ses ? "途中の総復習は、ほかの端末で終わっていました" : `途中の総復習から、ほかの端末で解いた${cut}問を外しました`);
     if (had && !ses && inPractice()) { $("reviewView").hidden = true; $("listView").hidden = false; }
     else if (cut && inPractice()) showReview(true);
-    toast("同期しました（" + parts.join("・") + "）");
+    if (!quiet) toast("同期しました（" + parts.join("・") + "）");
   } catch (e) {
     gh.syncAt = Date.now(); gh.syncError = String(e && e.message || e);
     toast("同期できませんでした：" + gh.syncError);
@@ -1065,8 +1104,9 @@ async function syncAll() {
     if (ext) extPost({ type: "hello" }); // ボタンの状態を戻す
     if (!inPractice()) render();
   }
+  return !gh.syncError;
 }
-$("syncBtn").onclick = syncAll;
+$("syncBtn").onclick = () => prioBusy ? toast("科目の優先順位を読み込み直しています。終わるまで待ってください") : syncAll();
 
 // ---- PCの拡張機能（PCのEdgeで拡張機能が入っているときだけ。拡張機能の notebridge.js が取り次ぐ）----
 //   QBからデータを読み込む：QB → PC（押したときだけ。終わっても自動では同期しない）
@@ -1096,7 +1136,8 @@ window.addEventListener("message", e => {
   if (m.type === "ready") extPost({ type: "hello" });
   else if (m.type === "status") {
     const c = m.catchup || {};
-    if (extBusy === "catchup" && !c.running && c.finishedAt > lastCatchupDone) extBusy = "";
+    if (catchupDone) catchupDone(c);
+    else if (extBusy === "catchup" && !c.running && c.finishedAt > lastCatchupDone) extBusy = "";
     // 押した読み込みが終わったら1回だけ知らせる
     if (lastCatchupDone && c.finishedAt > lastCatchupDone && !c.running) {
       // PCのQBの画面で解いた分は、解いたときにもうPCに入っている（読み込みは0件）。この画面に出すには「同期する」が要る
@@ -1115,7 +1156,7 @@ window.addEventListener("message", e => {
 });
 extPost({ type: "hello" });
 $("catchupBtn").onclick = () => {
-  if (syncing) return;
+  if (syncing || prioBusy) return;
   extBusy = "catchup"; lastCatchupDone = Date.now();
   $("catchupBtn").disabled = true;
   toast("QBから読み込みます（1〜2分）");
@@ -1175,6 +1216,7 @@ $("openToggle").onclick = () => { const g = grpEls(), open = g.some(x => !x.open
 $("list").addEventListener("click", e => {
   const rr = e.target.closest("[data-rbref]");
   if (rr) { rbShow({ label: "苦手キーワード", text: "🔑" + rr.dataset.kwname, choices: [], answer: "", kw: [] }, rr.dataset.rbref); return; }
+  if (e.target.closest("[data-prio-refresh]")) { prioRefresh(); return; }
   const b = e.target.closest("[data-coach],[data-goto],[data-coachkw]");
   if (!b) return;
   if (b.dataset.goto) setTab(b.dataset.goto); else if (b.dataset.coachkw) startKw(b.dataset.coachkw); else startUnit(b.dataset.coach);
