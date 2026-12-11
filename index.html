@@ -176,6 +176,20 @@ details.grp>summary.subj>span{margin-left:auto;white-space:nowrap;font-size:12px
 .resume{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--soft);border:1px solid var(--accent);border-radius:10px;padding:10px 12px;margin:10px 0}
 .resume span{flex:1;min-width:200px}
 .nav button[disabled]{opacity:.4;cursor:default}
+/* 📖RB タブ：語を探して、候補のページをPCのRB自動表示に出す（tools/rb_phone.py） */
+.rbp{margin-top:12px}
+.rbp-form{display:flex;gap:8px}
+.rbp-form input{flex:1;min-width:0;font:inherit;font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.rbp-msg{margin:8px 0 4px;min-height:1.4em}
+.rbp-h{font-size:14px;font-weight:700;margin:16px 0 6px}
+.rbp-list{display:flex;flex-direction:column;gap:8px}
+.rbp-c{display:grid;grid-template-columns:4.6em 1fr;gap:2px 10px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-weight:400}
+.rbp-c .ref{grid-row:span 2;font-size:17px;font-weight:800;color:var(--accent);display:flex;flex-direction:column}
+.rbp-c .ref small{font-size:11px;font-weight:700}
+.rbp-c .wh{font-size:12px;color:var(--sub);line-height:1.4}
+.rbp-c .wh b{font-size:14px;color:var(--ink)}
+.rbp-c .why{font-size:12px;color:var(--sub);overflow-wrap:anywhere}
+.rbp-c[aria-pressed="true"]{border-color:var(--accent);background:var(--soft);box-shadow:inset 4px 0 0 var(--accent)}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));max-width:560px;margin:0 auto;background:var(--ink);color:var(--bg);
   border-radius:10px;padding:10px 14px;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
 </style>
@@ -230,6 +244,7 @@ details.grp>summary.subj>span{margin-left:auto;white-space:nowrap;font-size:12px
       <button data-tab="date" aria-pressed="false"><span class="tl">日付別</span> <small></small></button>
       <button data-tab="leech" aria-pressed="false"><span class="tl">苦手</span> <small></small></button>
       <button data-tab="cleared" aria-pressed="false"><span class="tl">克服済み</span> <small></small></button>
+      <button data-tab="rb" aria-pressed="false" title="調べたい語のレビューブックのページを、PCのRB自動表示に出す"><span class="tl">📖RB</span> <small></small></button>
     </div>
     <!-- 何を解くか：×・△で分ける（どのタブでも）／今日間違えたの範囲／絞り込み → 開始ボタン → 一覧の見方 -->
     <div class="controls">

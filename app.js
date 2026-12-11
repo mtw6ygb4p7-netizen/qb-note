@@ -68,7 +68,7 @@ function allItems() {
 }
 
 // ---- 一覧 ----
-const TABS = ["coach", "due", "today", "subject", "exam", "date", "tag", "leech", "cleared"];
+const TABS = ["coach", "due", "today", "subject", "exam", "date", "tag", "leech", "cleared", "rb"];
 let tab = lsGet("qb_tab", "due");
 if (!TABS.includes(tab)) tab = "due";
 let curTag = lsGet("qb_tag", "");
@@ -214,11 +214,14 @@ function rbRefs(it) {
 function rbLine(it) {
   const { est, kw } = rbRefs(it);
   if (!est.length && !kw.length) return "";
-  const b = (ref, extra) => ext ? `<button class="rbref" data-rb="${esc(ref)}" data-q="${esc(it.id)}"${extra || ""} title="PCのRB自動表示でこのページを開く">📖 ${esc(ref)}</button>` : `<b>${esc(ref)}</b>`;
+  const can = ext || rbRemote();
+  const b = (ref, extra) => can ? `<button class="rbref" data-rb="${esc(ref)}" data-q="${esc(it.id)}"${extra || ""} title="PCのRB自動表示でこのページを開く">📖 ${esc(ref)}</button>` : `<b>${esc(ref)}</b>`;
   return `<div class="rbline"><span class="lbl">レビューブック</span>${kw.map(([k, r]) => `🔑${esc(k)} ${b(r, ' data-kw="1"')}`).join(" ")}
-    ${est.length ? `<span class="note">推定</span> ${est.map(r => b(r)).join(" ")}` : ""}${ext ? "" : '<span class="note">（PCでは押すとページが開きます）</span>'}</div>`;
+    ${est.length ? `<span class="note">推定</span> ${est.map(r => b(r)).join(" ")}` : ""}${can ? "" : '<span class="note">（PCでは押すとページが開きます）</span>'}</div>`;
 }
 async function rbShow(it, ref) {
+  // 拡張機能の無い端末（iPad・iPhone）：GitHub 経由でPCのRB自動表示に出す（下の「📖RB」タブと同じ道）
+  if (!ext) return rbPhoneShow(ref, `${it.label || ""} ${String(it.text || "").slice(0, 120)}`.trim());
   const { est, kw } = rbRefs(it);
   const refs = [ref, ...kw.map(x => x[1]), ...est].filter((r, i, a) => r && a.indexOf(r) === i);
   const ans = answersOf(it), ansText = (it.choices || []).filter(c => ans.includes(c.n)).map(c => c.n + " " + c.text).join("／");
@@ -228,6 +231,80 @@ async function rbShow(it, ref) {
   toast(r.ok ? (r.opened ? `RB自動表示を開いて ${ref} を出します` : `RB自動表示に ${ref} を出しました`)
     : "RB自動表示が動いていません。デスクトップの「RB自動表示」を押してから、もう一度押してください", r.ok ? 2500 : 7000);
 }
+// ---- 📖RB タブ：スマホ・iPadからPCの「RB自動表示」にページを出す（2026-12-11〜）----
+// 語を入れて「探す」→ rb/req-<端末>.json に置く → PCの表示サーバー（tools/rb_phone.py）が候補を rb/res-<端末>.json に返し、
+// いちばん上のページをRB自動表示に出す → 候補のボタンを押すたびに、そのページを出す（何度でも）。通信はボタンを押したときだけ。
+const rbRemote = () => !!(gh.token && gh.repo);
+let rbp = lsGet("qb_rbp", { q: "", cands: [], shown: "", hist: [] }), rbMsg = "", rbBusy = false, rbReqSha = null, rbChain = Promise.resolve();
+const RB_REF = /^([医基成老小母精在統社検A-Pa-p])\s*[-－ー‐]?\s*(\d{1,3})$/;
+const rbSave = () => lsSet("qb_rbp", rbp);
+const rbPaint = () => { if (tab === "rb" && !inPractice()) render(); };
+function rbRelay(body) {
+  // 1つずつ順に送る（PCは最新の1件ずつ読むので、続けて押しても取りこぼさないように）
+  const p = rbChain.then(async () => {
+    if (!rbRemote()) throw new Error("先に上の「同期の設定」で合鍵を保存してください");
+    if (navigator.onLine === false) throw new Error("オフラインです");
+    const id = Date.now() + "-" + Math.random().toString(36).slice(2, 7), path = `rb/req-${gh.device}.json`;
+    const put = () => ghApi(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      message: "RB " + gh.device, ...(rbReqSha ? { sha: rbReqSha } : {}),
+      content: b64(JSON.stringify({ ...body, id, at: Date.now(), device: gh.device })) }) });
+    let r;
+    try { r = await put(); } catch (e) { const cur = await ghApi(path); rbReqSha = cur && cur.sha; r = await put(); }
+    rbReqSha = r && r.content && r.content.sha;
+    for (const t0 = Date.now(); Date.now() - t0 < 25000;) {
+      await new Promise(ok => setTimeout(ok, 1000));
+      const res = await ghApi(`rb/res-${gh.device}.json`, { raw: true }).catch(() => null);
+      const o = res && await res.json().catch(() => null);
+      if (o && o.id === id) return o;
+    }
+    throw new Error("PCから返事がありません（PCの電源と、RB自動表示の表示サーバーが動いているか確かめてください）");
+  });
+  rbChain = p.catch(() => {});
+  return p;
+}
+async function rbSearch(q) {
+  q = q.trim();
+  if (!q) return;
+  const m = q.match(RB_REF);
+  if (m) { const ref = (m[1].match(/[a-p]/) ? m[1].toUpperCase() : m[1]) + "-" + m[2]; return rbPhoneShow(ref, "📖 " + ref); }
+  rbp.q = q; rbp.hist = [q, ...rbp.hist.filter(h => h !== q)].slice(0, 12); rbSave();
+  rbBusy = true; rbMsg = `「${q}」をPCで探しています…`; rbPaint();
+  try {
+    const o = await rbRelay({ kind: "search", q });
+    rbp.cands = o.cands || []; rbp.shown = o.shown || ""; rbp.last = q; rbSave();
+    rbMsg = !o.ok ? "PCでエラー：" + (o.error || "") : rbp.cands.length ? `${rbp.cands.length}ページ見つかりました。${rbp.shown} をRB自動表示に出しました` : `「${q}」はRBの索引・目次・本文に見つかりませんでした（言い換えて試してください）`;
+  } catch (e) { rbMsg = e.message; }
+  rbBusy = false; rbPaint();
+}
+async function rbPhoneShow(ref, text) {
+  rbMsg = `${ref} をPCに送っています…`; rbPaint();
+  if (tab !== "rb") toast(`${ref} をPCのRB自動表示に送っています…`, 3000);
+  try {
+    const o = await rbRelay({ kind: "show", ref, q: rbp.last || "", ...(text ? { text } : {}) });
+    if (o.ok) rbp.shown = ref, rbSave();
+    rbMsg = o.ok ? `${ref} をRB自動表示に出しました` : "PCでエラー：" + (o.error || "");
+  } catch (e) { rbMsg = e.message; }
+  if (tab !== "rb") toast(rbMsg, 4000);
+  rbPaint();
+}
+function rbView() {
+  const c = rbp.cands || [];
+  return `<div class="rbp">
+    <form class="rbp-form" data-rbform><input id="rbQ" type="search" enterkeyhint="search" autocomplete="off" placeholder="調べたい語（例：育児時間、心不全 浮腫、社-72）" value="${esc(rbp.q)}">
+      <button class="go"${rbBusy ? " disabled" : ""}>探す</button></form>
+    <div class="note rbp-msg">${esc(rbMsg || (rbRemote() ? "語を入れて「探す」を押すと、PCのRB自動表示にいちばん合うページが出ます。下の候補を押すと、そのページに切り替わります（何度でも）。" : "先に上の「同期の設定」で合鍵を保存してください（PCとのやりとりに使います）。"))}</div>
+    ${c.length ? `<div class="rbp-h">「${esc(rbp.last || "")}」の候補（押すとPCに出ます）</div><div class="rbp-list">${c.map(x => `<button class="rbp-c" data-rbp="${esc(x.ref)}" aria-pressed="${x.ref === rbp.shown}">
+      <span class="ref">${esc(x.ref)}${x.ref === rbp.shown ? '<small>表示中</small>' : ""}</span><span class="wh">${esc(x.subj)}<br><b>${esc(x.where)}</b></span>
+      <span class="why">${esc(x.why)}${x.snip ? "　" + esc(x.snip) : ""}</span></button>`).join("")}</div>` : ""}
+    ${(rbp.hist || []).length ? `<div class="rbp-h">最近さがした語</div><div class="tags">${rbp.hist.map(h => `<button class="chip pick" data-rbh="${esc(h)}">${esc(h)}</button>`).join("")}</div>` : ""}
+  </div>`;
+}
+$("list").addEventListener("submit", e => { if (!e.target.closest("[data-rbform]")) return; e.preventDefault(); $("rbQ").blur(); rbSearch($("rbQ").value); });
+$("list").addEventListener("input", e => { if (e.target.id === "rbQ") rbp.q = e.target.value; });
+$("list").addEventListener("click", e => {
+  const c = e.target.closest("[data-rbp]"), h = e.target.closest("[data-rbh]");
+  if (c) rbPhoneShow(c.dataset.rbp); else if (h) rbSearch(h.dataset.rbh);
+});
 // 赤い印：苦手キーワードの付いた問題は「🔑要注意」（メニューの単元・キーワードの演習では先に出す）
 const kwRed = p => kwOfPage(p).length ? '<span class="pill kwred" title="苦手キーワードの付いた問題">🔑要注意</span>' : "";
 // 連問の小問の文。以前の記録（114A91）は小問の文の代わりに前文が入っているので、その旨を出す（PCの取り込みで読み直すと直る）
@@ -347,14 +424,16 @@ function render() {
     const sm = b.querySelector("small");
     if (b.dataset.tab === "tag") { sm.textContent = `${new Set(all.flatMap(r => r.it.tags || [])).size}種類`; return; }
     if (b.dataset.tab === "coach") { sm.innerHTML = coach ? `あと${daysLeft()}日<br>重点${(coach.focus || []).length}` : "PCで作成"; return; }
+    if (b.dataset.tab === "rb") { sm.textContent = ""; return; }
     const got = pickTab(b.dataset.tab, all, ldToday);
     if (b.dataset.tab === "due") { const d = got.filter(r => r.d.doneToday).length; sm.innerHTML = `残り${got.length - d}問<br>済み${d}`; return; }
     const un = got.filter(r => r.d.unreviewed).length;
     const unText = b.dataset.tab === "cleared" ? "" : `未演習${un}`;
     if (b.closest("#tabs")) sm.innerHTML = `${got.length}問<br>${unText}`; else sm.textContent = `${got.length}問` + (unText ? `（${unText}）` : "");
   });
-  $("listView").classList.toggle("coachMode", tab === "coach");
+  $("listView").classList.toggle("coachMode", tab === "coach" || tab === "rb");
   if (tab === "coach") { $("list").innerHTML = coachView(all); $("openToggle").hidden = true; return; }
+  if (tab === "rb") { $("list").innerHTML = rbView(); $("openToggle").hidden = true; return; }
   const pages = pagesOf(picked, byKey);
   setTimeout(openToggleLabel);
   $("list").innerHTML = pages.length ? grouped(pages)
