@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>RB表示</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<!--
+  iPad版「RB自動表示」（2026-12-13〜）。iPadを2画面にして左にこのページ（Safari）、右にAnki。
+  Ankiで答えを出すと、カードの型のプログラム（tools/rb_ipad.py template）が rb.html#ref=科目-頁 を開く。
+  RBのページ画像は、PCの tools/rb_ipad.py images が作る RB画像.zip（iCloud Drive）を「取り込む」で
+  この端末の中（IndexedDB）に入れる。画像はWebには置かない。電波が無くても動く。
+-->
+<style>
+:root { --bg:#e9e6df; --panel:#fbfaf7; --ink:#1f2328; --sub:#6b6f76; --line:#dcd8cf; --accent:#c2410c; --accent-bg:#ffe9dc; --chip:#f0ede6; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#141517; --panel:#1f2023; --ink:#e8e6e3; --sub:#9a9da3; --line:#34363b; --accent:#ff8a4c; --accent-bg:#3a2418; --chip:#2b2d31; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, "Hiragino Sans", system-ui, sans-serif; display: flex; flex-direction: column; -webkit-text-size-adjust: 100%; }
+button, input { font: inherit; color: var(--ink); }
+button { background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; white-space: nowrap; }
+button:disabled { opacity: .35; }
+#top { background: var(--panel); border-bottom: 1px solid var(--line); padding: 6px 10px; padding-top: max(6px, env(safe-area-inset-top)); flex: none; }
+#top.flash { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: var(--accent-bg); } to { background: var(--panel); } }
+.row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#where { font-size: 12px; color: var(--sub); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip { font-size: 13px; background: var(--chip); border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; }
+.chip.on { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.note { font-size: 12px; color: var(--accent); }
+.grow { flex: 1; }
+#pos { font-size: 12px; color: var(--sub); min-width: 4em; text-align: center; }
+#go { width: 5.5em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+#view { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; background: #525659; }
+.pg { position: relative; width: 100%; background: #fff; margin-bottom: 6px; }
+.pg img { display: block; width: 100%; height: 100%; }
+.pg .lab { position: absolute; top: 4px; right: 6px; font-size: 11px; color: #fff; background: rgba(0,0,0,.45); border-radius: 6px; padding: 0 6px; }
+#empty { padding: 24px; color: var(--ink); background: var(--bg); min-height: 100%; }
+#empty h2 { font-size: 18px; margin: 0 0 8px; }
+#empty ol { padding-left: 1.4em; }
+#empty li { margin: 4px 0; }
+#prog { margin-top: 10px; color: var(--accent); }
+#set { display: none; background: var(--panel); border-bottom: 1px solid var(--line); padding: 8px 10px; font-size: 13px; }
+#set.open { display: block; }
+#set p { margin: 4px 0; color: var(--sub); }
+</style>
+</head>
+<body>
+<div id="top">
+  <div class="row">
+    <span id="chips" class="row"></span>
+    <span id="guess" class="note" hidden>出典なし→推定</span>
+    <span class="grow"></span>
+    <button id="prev" title="前のページ">‹</button>
+    <span id="pos"></span>
+    <button id="next" title="次のページ">›</button>
+    <input id="go" placeholder="基-29" enterkeyhint="go" autocapitalize="off" autocomplete="off">
+    <button id="gear" title="RBの取り込み・設定">⚙</button>
+  </div>
+  <div id="where"></div>
+</div>
+<div id="set">
+  <div class="row"><button id="imp">RB画像を取り込む（RB画像.zip）</button><span id="info"></span></div>
+  <p>PCで <code>python -I -X utf8 tools/rb_ipad.py images</code> を実行すると、iCloud Drive の「国試システム_iPad用RB」に RB画像.zip ができます。ここで選ぶと、この端末の中に保存されます（Webには置きません）。</p>
+  <p>使い方：iPadを2画面にして、左にこのページ（Safari）、右にAnki。Ankiで答えを出すと、ここにそのカードのRBページが出ます。Ankiの設定の「復習」の一番下「リンクを外部で開く」をオンにしてください。</p>
+</div>
+<input type="file" id="file" accept=".zip,application/zip" hidden>
+<div id="view"><div id="empty"></div></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let DB, INDEX = null, cur = { code: null, page: null }, refs = [], urls = new Map(), io = null;
+
+// ---- 保存場所（IndexedDB）----
+function openDB() {
+  return new Promise((ok, ng) => {
+    const r = indexedDB.open("rbview", 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("img"); r.result.createObjectStore("meta"); };
+    r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error);
+  });
+}
+const tx = (store, mode, fn) => new Promise((ok, ng) => {
+  const t = DB.transaction(store, mode); const s = t.objectStore(store); let out;
+  Promise.resolve(fn(s, v => out = v)).catch(ng);
+  t.oncomplete = () => ok(out); t.onerror = () => ng(t.error); t.onabort = () => ng(t.error);
+});
+const getMeta = k => tx("meta", "readonly", (s, set) => { const r = s.get(k); r.onsuccess = () => set(r.result); });
+const getImg = k => tx("img", "readonly", (s, set) => { const r = s.get(k); r.onsuccess = () => set(r.result); });
+
+// ---- 取り込み（圧縮なしの zip を自分で読む。ライブラリは使わない）----
+async function importZip(file) {
+  const P = $("prog") || $("info");
+  const say = t => { ($("prog") || $("info")).textContent = t; };
+  say("zipを読んでいます…");
+  const tail = new DataView(await file.slice(Math.max(0, file.size - 70000)).arrayBuffer());
+  let e = -1;
+  for (let i = tail.byteLength - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error("zipではないようです");
+  const n = tail.getUint16(e + 10, true), cdSize = tail.getUint32(e + 12, true), cdOff = tail.getUint32(e + 16, true);
+  const cd = new DataView(await file.slice(cdOff, cdOff + cdSize).arrayBuffer());
+  const dec = new TextDecoder();
+  const entries = [];
+  for (let p = 0, k = 0; k < n; k++) {
+    if (cd.getUint32(p, true) !== 0x02014b50) throw new Error("zipの目次が読めません");
+    const method = cd.getUint16(p + 10, true), size = cd.getUint32(p + 20, true);
+    const nl = cd.getUint16(p + 28, true), el = cd.getUint16(p + 30, true), cl = cd.getUint16(p + 32, true);
+    const off = cd.getUint32(p + 42, true);
+    const name = dec.decode(new Uint8Array(cd.buffer, cd.byteOffset + p + 46, nl));
+    if (method !== 0) throw new Error("圧縮されたzipは読めません（PCの rb_ipad.py images で作り直す）");
+    entries.push({ name, size, off });
+    p += 46 + nl + el + cl;
+  }
+  const dataAt = async en => {
+    const h = new DataView(await file.slice(en.off, en.off + 30).arrayBuffer());
+    const start = en.off + 30 + h.getUint16(26, true) + h.getUint16(28, true);
+    return file.slice(start, start + en.size);
+  };
+  const idx = entries.find(x => x.name === "rb/index.json");
+  if (!idx) throw new Error("RB画像.zip ではないようです（rb/index.json がありません）");
+  const index = JSON.parse(await (await dataAt(idx)).text());
+  const imgs = entries.filter(x => /^rb\/.+\/\d+\.jpg$/.test(x.name));
+  await tx("img", "readwrite", s => s.clear());
+  await tx("meta", "readwrite", s => s.delete("index"));
+  for (let i = 0; i < imgs.length; i += 40) {
+    const batch = [];
+    for (const en of imgs.slice(i, i + 40)) {
+      const b = await dataAt(en);
+      batch.push([en.name.slice(3, -4), new Blob([await b.arrayBuffer()], { type: "image/jpeg" })]);  // 「基/29」
+    }
+    await tx("img", "readwrite", s => batch.forEach(([k, v]) => s.put(v, k)));
+    say(`取り込み中… ${Math.min(i + 40, imgs.length)} / ${imgs.length}ページ`);
+  }
+  await tx("meta", "readwrite", s => s.put(index, "index"));
+  try { await navigator.storage.persist(); } catch (_) {}
+  INDEX = index;
+  say(`取り込みました（${imgs.length}ページ・${index.built} 作成）`);
+  showInfo();
+  route();
+}
+
+async function showInfo() {
+  let t = INDEX ? `RB ${Object.values(INDEX.subj).reduce((a, s) => a + s.pages.length, 0)}ページ（${INDEX.built} 作成）` : "まだ取り込んでいません";
+  try { const e = await navigator.storage.estimate(); t += `・使用 ${(e.usage / 1e6).toFixed(0)}MB`; } catch (_) {}
+  $("info").textContent = t;
+}
+
+// ---- 表示 ----
+function parseRef(s) {
+  const m = /^\s*(\S+?)\s*[-－‐]\s*(\d+)\s*$/.exec(s || "");
+  return m ? { code: m[1].replace("巻頭", "検"), page: +m[2] } : null;
+}
+function emptyView(html) {
+  $("view").innerHTML = '<div id="empty">' + html + '</div>';
+}
+function noData() {
+  emptyView(`<h2>RBの画像がまだこの端末にありません</h2>
+    <ol><li>PCで <code>python -I -X utf8 tools/rb_ipad.py images</code>（Claudeに「iPad用のRB画像を作って」）</li>
+    <li>下のボタン →「ファイル」の iCloud Drive ＞ 国試システム_iPad用RB ＞ <b>RB画像.zip</b> を選ぶ（約300MB・数分）</li></ol>
+    <button id="imp2">RB画像を取り込む</button><div id="prog"></div>`);
+  $("imp2").onclick = () => $("file").click();
+}
+
+function buildSubject(code) {
+  urls.forEach(u => URL.revokeObjectURL(u)); urls.clear();
+  if (io) io.disconnect();
+  const v = $("view"); v.innerHTML = "";
+  const s = INDEX.subj[code];
+  io = new IntersectionObserver(es => es.forEach(async en => {
+    const d = en.target;
+    if (en.isIntersecting && !d.dataset.loaded) {
+      d.dataset.loaded = "1";
+      const blob = await getImg(code + "/" + d.dataset.page);
+      if (!blob || d.querySelector("img")) return;
+      const u = URL.createObjectURL(blob); urls.set(d.dataset.page, u);
+      const im = new Image(); im.src = u; im.alt = code + "-" + d.dataset.page; d.prepend(im);
+    }
+  }), { root: v, rootMargin: "1500px 0px" });
+  for (const [page, w, h] of s.pages) {
+    const d = document.createElement("div");
+    d.className = "pg"; d.dataset.page = page; d.style.aspectRatio = w + " / " + h;
+    d.innerHTML = '<span class="lab">' + code + "-" + page + "</span>";
+    v.appendChild(d); io.observe(d);
+  }
+  cur.code = code;
+}
+
+function show(ref, flash) {
+  if (!INDEX) return noData();
+  const s = INDEX.subj[ref.code];
+  if (!s) return emptyView(`<h2>RB ${ref.code}-${ref.page}</h2><p>この科目の画像がありません。</p>`);
+  if (cur.code !== ref.code) buildSubject(ref.code);
+  const el = [...$("view").children].find(d => +d.dataset.page === ref.page) || $("view").firstChild;
+  cur.page = el ? +el.dataset.page : ref.page;
+  if (el) $("view").scrollTop = el.offsetTop - $("view").offsetTop;
+  if (flash) { const t = $("top"); t.classList.remove("flash"); void t.offsetWidth; t.classList.add("flash"); }
+  updateBar();
+}
+
+function updateBar() {
+  const key = cur.code + "-" + cur.page;
+  $("pos").textContent = cur.code ? key : "";
+  $("where").textContent = (INDEX && INDEX.where[key]) || (INDEX && cur.code ? INDEX.subj[cur.code].name : "");
+  [...$("chips").children].forEach(c => c.classList.toggle("on", c.dataset.ref === key));
+  const s = INDEX && cur.code && INDEX.subj[cur.code], i = s ? s.pages.findIndex(p => p[0] === cur.page) : -1;
+  $("prev").disabled = i <= 0; $("next").disabled = !s || i >= s.pages.length - 1;
+}
+
+// 今どのページを見ているか（スクロールに合わせて上の表示を変える）
+$("view").addEventListener("scroll", () => {
+  if (!cur.code) return;
+  const top = $("view").scrollTop + $("view").offsetTop + 40;
+  let p = null;
+  for (const d of $("view").children) { if (d.offsetTop <= top) p = +d.dataset.page; else break; }
+  if (p && p !== cur.page) { cur.page = p; updateBar(); }
+}, { passive: true });
+
+function step(k) {
+  const s = INDEX && INDEX.subj[cur.code]; if (!s) return;
+  const i = s.pages.findIndex(p => p[0] === cur.page) + k;
+  if (i >= 0 && i < s.pages.length) show({ code: cur.code, page: s.pages[i][0] });
+}
+
+// #ref=基-29,基-30&g=1（Ankiのカードから）
+function route(flash) {
+  const h = new URLSearchParams(location.hash.slice(1));
+  refs = (h.get("ref") || "").split(",").map(parseRef).filter(Boolean);
+  $("guess").hidden = h.get("g") !== "1";
+  $("chips").innerHTML = "";
+  refs.forEach(r => {
+    const c = document.createElement("button");
+    c.className = "chip"; c.dataset.ref = r.code + "-" + r.page; c.textContent = "RB " + c.dataset.ref;
+    c.onclick = () => show(r);
+    $("chips").appendChild(c);
+  });
+  if (!INDEX) return noData();
+  if (refs.length) show(refs[0], flash);
+  else if (!cur.code) emptyView(`<h2>RB表示</h2><p>Ankiで答えを出すと、ここにそのカードのRBページが出ます。右上の欄に「基-29」のように入れても開けます。</p>`);
+}
+window.addEventListener("hashchange", () => route(true));
+
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("go").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  const r = parseRef($("go").value.toUpperCase());
+  if (r) { location.hash = "ref=" + encodeURIComponent(r.code + "-" + r.page); $("go").blur(); }
+});
+$("gear").onclick = () => { $("set").classList.toggle("open"); showInfo(); };
+$("imp").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  const f = $("file").files[0]; $("file").value = "";
+  if (!f) return;
+  try { await importZip(f); } catch (e) { ($("prog") || $("info")).textContent = "取り込めませんでした：" + e.message; }
+};
+
+// Ankiから開くたびにSafariのタブが増えないよう、新しく開いたタブが古いタブを閉じる
+try {
+  const bc = new BroadcastChannel("rbview"), me = Date.now() + Math.random();
+  bc.onmessage = e => { if (e.data && e.data.hello && e.data.hello !== me && history.length <= 1) window.close(); };
+  bc.postMessage({ hello: me });
+} catch (_) {}
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+(async () => {
+  try { DB = await openDB(); INDEX = (await getMeta("index")) || null; }
+  catch (e) { emptyView("<h2>この端末の保存場所が使えません</h2><p>" + e.message + "</p>"); return; }
+  showInfo();
+  route();
+})();
+</script>
+</body>
+</html>
