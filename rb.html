@@ -64,7 +64,7 @@ button:disabled { opacity: .35; }
 </div>
 <div id="set">
   <div class="row"><button id="imp">RB画像を取り込む（RB画像.zip）</button><span id="info"></span></div>
-  <p>PCで <code>python -I -X utf8 tools/rb_ipad.py images</code> を実行すると、iCloud Drive の「国試システム_iPad用RB」に RB画像.zip ができます。ここで選ぶと、この端末の中に保存されます（Webには置きません）。</p>
+  <p>PCで <code>python -I -X utf8 tools/rb_ipad.py images</code> を実行すると、OneDrive の「ドキュメント ＞ 国試Anki ＞ iPad用RB」（と iCloud Drive の「国試システム_iPad用RB」）に RB画像.zip ができます。ここで選ぶと、この端末の中に保存されます（Webには置きません）。</p>
   <p>使い方：iPadを2画面にして、左にこのページ（Safari）、右にAnki。Ankiで答えを出すと、ここにそのカードのRBページが出ます。Ankiの設定の「復習」の一番下「リンクを外部で開く」をオンにしてください。</p>
 </div>
 <input type="file" id="file" accept=".zip,application/zip" hidden>
@@ -158,7 +158,7 @@ function emptyView(html) {
 function noData() {
   emptyView(`<h2>RBの画像がまだこの端末にありません</h2>
     <ol><li>PCで <code>python -I -X utf8 tools/rb_ipad.py images</code>（Claudeに「iPad用のRB画像を作って」）</li>
-    <li>下のボタン →「ファイル」の iCloud Drive ＞ 国試システム_iPad用RB ＞ <b>RB画像.zip</b> を選ぶ（約300MB・数分）</li></ol>
+    <li>下のボタン →「ファイル」の OneDrive ＞ ドキュメント ＞ 国試Anki ＞ iPad用RB ＞ <b>RB画像.zip</b> を選ぶ（約300MB・数分。iCloud Drive の「国試システム_iPad用RB」にも同じものがあります）</li></ol>
     <button id="imp2">RB画像を取り込む</button><div id="prog"></div>`);
   $("imp2").onclick = () => $("file").click();
 }
